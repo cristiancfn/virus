@@ -79,7 +79,7 @@ export function CardView({
       animate={{ y: selected ? -18 : 0, opacity: disabled && onClick ? 0.55 : 1 }}
       transition={{ type: 'spring', stiffness: 380, damping: 26 }}
       style={selected ? { boxShadow: `0 0 0 3px white, 0 10px 34px ${style.glow}` } : { boxShadow: `0 6px 18px -8px ${style.glow}` }}
-      className={`${base} ${style.face} ${interactive ? 'cursor-pointer' : ''}`}
+      className={`${base} ${style.face} ${interactive ? 'cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent]' : ''}`}
     >
       {size === 'xs' ? (
         <div className="flex h-full items-center justify-center">

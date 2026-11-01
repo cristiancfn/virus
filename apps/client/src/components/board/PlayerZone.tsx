@@ -30,6 +30,8 @@ export function PlayerZone({
 }: PlayerZoneProps) {
   const { me, turnState } = game;
   const isMyTurn = turnState.isMyTurn;
+  // Las cartas solo se bloquean si NO es mi turno o la partida no está en curso.
+  const canAct = isMyTurn && game.status === 'IN_PROGRESS';
   const healthy = countWinningOrgans(me.body);
   const discarding = interaction.kind === 'DISCARD';
   const selectedIds = discarding ? interaction.selected : [];
@@ -91,7 +93,7 @@ export function PlayerZone({
                 type="button"
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
-                className="btn btn-primary !px-4 !py-2 text-sm"
+                className="btn btn-primary touch-manipulation !px-4 !py-2 text-sm [-webkit-tap-highlight-color:transparent]"
                 disabled={selectedIds.length === 0}
                 onClick={onConfirmDiscard}
               >
@@ -101,8 +103,8 @@ export function PlayerZone({
             <button
               id="discard-mode-button"
               type="button"
-              className="btn btn-ghost !px-4 !py-2 text-sm"
-              disabled={!isMyTurn || me.hand.length === 0}
+              className="btn btn-ghost touch-manipulation !px-4 !py-2 text-sm [-webkit-tap-highlight-color:transparent]"
+              disabled={!canAct || me.hand.length === 0}
               onClick={onToggleDiscardMode}
             >
               {discarding ? (
@@ -134,11 +136,12 @@ export function PlayerZone({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -40, scale: 0.7 }}
                 transition={{ type: 'spring', stiffness: 300, damping: 26 }}
+                className="touch-manipulation [-webkit-tap-highlight-color:transparent]"
               >
                 <CardView
                   card={card}
                   size="md"
-                  disabled={!isMyTurn}
+                  disabled={!canAct}
                   selected={selectedIds.includes(card.id) || playingCardId === card.id}
                   onClick={() => onHandCardClick(card)}
                 />

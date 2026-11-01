@@ -56,6 +56,9 @@ let initialized = false;
 let errorSeq = 0;
 /** Nickname enviado en el último create/join; `room:joined_success` no lo devuelve. */
 let pendingNickname: string | null = null;
+/** Intervalo mínimo entre resincronizaciones por visibilitychange/focus (ambos eventos suelen dispararse juntos). */
+const RESYNC_MIN_INTERVAL_MS = 1500;
+let lastResyncAt = 0;
 
 export const useGameStore = create<GameStore>((set, get) => ({
   connection: 'connecting',
@@ -120,6 +123,29 @@ export const useGameStore = create<GameStore>((set, get) => ({
       }
       get().pushError(error);
     });
+
+    // Móviles: al volver a la pestaña el socket puede estar muerto o desfasado. Resincroniza en silencio.
+    const resyncOnForeground = () => {
+      if (document.visibilityState !== 'visible') return;
+      const saved = readSession();
+      if (!saved) return;
+      const now = Date.now();
+      if (now - lastResyncAt < RESYNC_MIN_INTERVAL_MS) return;
+      lastResyncAt = now;
+
+      if (!socket.connected) {
+        // El listener 'connect' emite `room:reconnect` al restablecerse la conexión.
+        socket.connect();
+        return;
+      }
+      socket.emit('room:reconnect', {
+        roomId: saved.roomId,
+        playerId: saved.playerId,
+        sessionToken: saved.sessionToken,
+      });
+    };
+    document.addEventListener('visibilitychange', resyncOnForeground);
+    window.addEventListener('focus', resyncOnForeground);
 
     set({ connection: 'connecting' });
     socket.connect();

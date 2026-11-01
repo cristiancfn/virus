@@ -40,6 +40,13 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
     });
   }, [game, canAct]);
 
+  // Reset estricto: cualquier cambio de turno/jugador activo/propiedad del turno limpia selección, modo descarte
+  // y asistentes de trasplante/contagio, para que el turno propio siempre arranque desbloqueado.
+  const { turnNumber, currentPlayerId, isMyTurn } = game.turnState;
+  useEffect(() => {
+    setInteraction(IDLE);
+  }, [turnNumber, currentPlayerId, isMyTurn]);
+
   const reset = () => setInteraction(IDLE);
 
   // ---------- Mano ----------

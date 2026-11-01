@@ -117,6 +117,8 @@ body {
   padding: 0.8rem 1.25rem;
   font-weight: 600;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition:
     transform 0.15s,
     box-shadow 0.25s,

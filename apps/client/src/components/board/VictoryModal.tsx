@@ -68,7 +68,7 @@ export function VictoryModal({
           id="victory-modal"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
           className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-black/70 p-4 backdrop-blur-sm"
         >
           {confetti.map((c) => (
@@ -129,7 +129,7 @@ export function VictoryModal({
           id="victory-bar"
           initial={{ y: 80, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
-          exit={{ y: 80, opacity: 0 }}
+          exit={{ y: 80, opacity: 0, pointerEvents: 'none' }}
           className="glass fixed inset-x-3 bottom-3 z-50 mx-auto flex max-w-3xl flex-wrap items-center gap-3 rounded-2xl px-4 py-3"
         >
           <Trophy size={20} className="text-amber-300" />
