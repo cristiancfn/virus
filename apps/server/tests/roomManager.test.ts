@@ -602,3 +602,61 @@ describe('RoomManager - toRoomUpdated', () => {
     expect(JSON.stringify(payload)).not.toContain('socketId');
   });
 });
+
+describe('RoomManager - orden de turno inicial y rotación en revanchas (SPEC §6)', () => {
+  const order = (room: Room) => room.state.turnState.turnOrder;
+
+  it('game:start: el host es turnOrder[0] y recibe el primer turno aunque no sea el primer jugador', () => {
+    const { manager } = setup();
+    const { room, players } = roomWith(manager, 3);
+    // Host migrado al segundo jugador de la lista.
+    players[0]!.isHost = false;
+    players[1]!.isHost = true;
+
+    ok(manager.startGame(room.roomId, players[1]!.playerId));
+    const [, b, c] = players.map((p) => p.playerId);
+    const a = players[0]!.playerId;
+    expect(order(room)).toEqual([b, a, c]);
+    expect(room.state.turnState.currentPlayerId).toBe(b);
+  });
+
+  it('rota circularmente el primer turno en cada revancha (A, B, C, A)', () => {
+    const { manager } = setup();
+    const { room, players } = roomWith(manager, 3);
+    const [a, b, c] = players.map((p) => p.playerId) as [string, string, string];
+    const host = a;
+
+    ok(manager.startGame(room.roomId, host));
+    expect(order(room)).toEqual([a, b, c]);
+    expect(room.state.turnState.currentPlayerId).toBe(a);
+
+    const expected: Array<[string, string, string]> = [
+      [b, c, a],
+      [c, a, b],
+      [a, b, c],
+    ];
+    for (const turnOrder of expected) {
+      room.state.status = 'FINISHED';
+      ok(manager.startRematch(room.roomId, host));
+      expect(order(room)).toEqual(turnOrder);
+      expect(room.state.turnState.currentPlayerId).toBe(turnOrder[0]);
+      expect(room.state.status).toBe('IN_PROGRESS');
+    }
+  });
+
+  it('la revancha filtra del turnOrder previo a los jugadores desconectados antes de rotar', () => {
+    const { manager } = setup();
+    const { room, players } = roomWith(manager, 3);
+    const [a, b, c] = players.map((p) => p.playerId) as [string, string, string];
+
+    ok(manager.startGame(room.roomId, a));
+    room.state.status = 'FINISHED';
+    room.state.players.find((p) => p.playerId === b)!.isConnected = false; // B se fue
+
+    ok(manager.startRematch(room.roomId, a));
+    expect(order(room)).toEqual([c, a]);
+    expect(room.state.turnState.currentPlayerId).toBe(c);
+    expect(order(room)).not.toContain(b);
+  });
+});
+

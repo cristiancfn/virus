@@ -8,7 +8,7 @@ import {
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
 } from '@virus/shared';
-import { createInitialGameState } from '../engine';
+import { createInitialGameState, orderPlayersForNewGame } from '../engine';
 import type { EngineContext } from '../engine';
 
 export type RoomErrorCode =
@@ -441,9 +441,15 @@ export class RoomManager {
       if (!p.isConnected && p.socketId) this.socketIndex.delete(p.socketId);
     }
 
+    // SPEC §6: game:start -> Host primero; game:rematch -> rotación circular del turnOrder previo.
+    const seating = orderPlayersForNewGame(
+      connected,
+      requiredStatus === 'FINISHED' ? room.state.turnState.turnOrder : [],
+    );
+
     room.state = createInitialGameState(
       room.roomId,
-      connected.map((p) => ({
+      seating.map((p) => ({
         playerId: p.playerId,
         sessionToken: p.sessionToken,
         socketId: p.socketId,

@@ -26,6 +26,39 @@ export interface NewPlayerInput {
 }
 
 // ---------------------------------------------------------------------------
+// Orden de turno inicial y rotación en revanchas (SPEC §6)
+// ---------------------------------------------------------------------------
+
+/**
+ * Ordena a los jugadores para una partida nueva; el primero recibe el primer turno.
+ * - Primera partida (`previousTurnOrder` vacío o ausente): el Host queda en `[0]` y el
+ *   resto conserva su orden relativo.
+ * - Revancha: toma el `turnOrder` anterior, conserva solo los jugadores conectados y rota
+ *   una posición (`[...active.slice(1), active[0]]`). Los conectados que no figuraban en
+ *   el orden anterior se añaden al final.
+ * Pura: no muta sus argumentos.
+ */
+export function orderPlayersForNewGame<
+  T extends { playerId: string; isHost: boolean; isConnected: boolean },
+>(players: readonly T[], previousTurnOrder: readonly string[] = []): T[] {
+  const connected = players.filter((p) => p.isConnected);
+  const byId = new Map(connected.map((p) => [p.playerId, p]));
+
+  const hostFirst = (): T[] => {
+    const host = connected.find((p) => p.isHost);
+    return host ? [host, ...connected.filter((p) => p !== host)] : [...connected];
+  };
+
+  const activeOrder = previousTurnOrder.filter((id) => byId.has(id));
+  if (activeOrder.length === 0) return hostFirst();
+
+  const rotated = [...activeOrder.slice(1), activeOrder[0] as string];
+  const known = new Set(rotated);
+  const orderedIds = [...rotated, ...connected.map((p) => p.playerId).filter((id) => !known.has(id))];
+  return orderedIds.map((id) => byId.get(id) as T);
+}
+
+// ---------------------------------------------------------------------------
 // Inicio de partida
 // ---------------------------------------------------------------------------
 

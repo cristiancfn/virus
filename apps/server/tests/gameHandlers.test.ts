@@ -543,3 +543,43 @@ describe('game:force_skip', () => {
     expect((await err).code).toBe('NOT_IN_ROOM');
   });
 });
+
+describe('game:start / game:rematch - rotación del turno inicial (SPEC §6)', () => {
+  it('sala de 3 jugadores: empieza A, luego B, luego C y vuelve a A', async () => {
+    const [ca, cb, cc] = [await newClient(), await newClient(), await newClient()] as [
+      Client,
+      Client,
+      Client,
+    ];
+    const joinedA = once(ca, 'room:joined_success');
+    ca.emit('room:create', { nickname: 'A' });
+    const infoA = await joinedA;
+    const joinedB = once(cb, 'room:joined_success');
+    cb.emit('room:join', { roomId: infoA.roomId, nickname: 'B' });
+    const infoB = await joinedB;
+    const joinedC = once(cc, 'room:joined_success');
+    cc.emit('room:join', { roomId: infoA.roomId, nickname: 'C' });
+    const infoC = await joinedC;
+    const [a, b, c] = [infoA.playerId, infoB.playerId, infoC.playerId];
+
+    const expectOrder = async (
+      trigger: 'game:start' | 'game:rematch',
+      turnOrder: string[],
+    ): Promise<void> => {
+      const sync = waitFor(ca, 'game:state_sync', (s) => s.status === 'IN_PROGRESS');
+      ca.emit(trigger, { roomId: infoA.roomId });
+      const dto: ClientGameStateDTO = await sync;
+      expect(dto.turnState.turnOrder).toEqual(turnOrder);
+      expect(dto.turnState.currentPlayerId).toBe(turnOrder[0]);
+    };
+
+    await expectOrder('game:start', [a, b, c]);
+
+    const room = server.rooms.getRoom(infoA.roomId)!;
+    for (const turnOrder of [[b, c, a], [c, a, b], [a, b, c]]) {
+      room.state.status = 'FINISHED';
+      await expectOrder('game:rematch', turnOrder);
+    }
+  });
+});
+
