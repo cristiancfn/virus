@@ -240,6 +240,34 @@ export function playMedicalError(
   return next;
 }
 
+/**
+ * QUARANTINE (SPEC §7.5.1): retira el virus (NORMAL o EVOLVED) de un órgano INFECTED, propio o
+ * rival, dejándolo sin virus; el virus va a `decks.quarantinePile` y la carta al `discardPile`.
+ */
+export function playQuarantine(
+  state: GameState,
+  playerId: string,
+  cardId: string,
+  target: PlayCardTarget,
+): GameState {
+  if (!target || !isSlotTarget(target)) badTarget('QUARANTINE');
+  const next = cloneState(state);
+  const actor = requirePlayer(next, playerId);
+  const card = takeFromHand(actor, cardId);
+  const owner = requirePlayer(next, target.targetPlayerId);
+  const slot = requireSlot(owner, target.targetSlotId);
+
+  const virusIdx = slot.modifiers.findIndex((m) => m.type === 'VIRUS');
+  const virus = slot.modifiers[virusIdx];
+  if (!virus) badTarget('QUARANTINE');
+  slot.modifiers.splice(virusIdx, 1);
+  slot.status = computeOrganStatus(slot.modifiers);
+
+  next.decks.quarantinePile.push(virus);
+  next.decks.discardPile.push(card);
+  return next;
+}
+
 /** Despacha PLAY_CARD según el tipo de carta (pasos 3 del pipeline, sin robo). */
 export function applyPlayCard(
   state: GameState,
@@ -269,6 +297,8 @@ export function applyPlayCard(
           return playLatexGlove(state, playerId, cardId);
         case 'MEDICAL_ERROR':
           return playMedicalError(state, playerId, cardId, target);
+        case 'QUARANTINE':
+          return playQuarantine(state, playerId, cardId, target);
         default:
           throw new Error('Invariant: unknown treatment');
       }

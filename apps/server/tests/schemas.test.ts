@@ -10,6 +10,7 @@ describe('roomCreatePayloadSchema', () => {
     expect(roomCreatePayloadSchema.parse({ nickname: 'Ana' })).toEqual({
       nickname: 'Ana',
       turnTimeoutSeconds: 45,
+      expansions: [],
     });
   });
 

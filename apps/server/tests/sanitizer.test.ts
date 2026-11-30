@@ -49,11 +49,11 @@ describe('buildClientState', () => {
 
   it('expone config.turnTimeoutSeconds de la partida (y solo eso) en el DTO', () => {
     const state = makeGame();
-    expect(buildClientState(state, 'p1', NOW).config).toEqual({ turnTimeoutSeconds: 45 });
+    expect(buildClientState(state, 'p1', NOW).config).toEqual({ turnTimeoutSeconds: 45, expansions: [] });
 
     state.config.turnTimeoutSeconds = 100;
     const dto = buildClientState(state, 'p2', NOW);
-    expect(dto.config).toEqual({ turnTimeoutSeconds: 100 });
+    expect(dto.config).toEqual({ turnTimeoutSeconds: 100, expansions: [] });
     expect(dto.turnState.turnRemainingSeconds).toBe(100);
   });
 
@@ -89,8 +89,8 @@ describe('buildClientState', () => {
     const state = makeGame();
     expect(buildClientState(state, 'p1', NOW).decks.topDiscardCard).toBeNull();
 
-    const a: Card = { id: 'x1', type: 'VIRUS', color: 'RED', treatmentType: null, name: 'a' };
-    const b: Card = { id: 'x2', type: 'VIRUS', color: 'BLUE', treatmentType: null, name: 'b' };
+    const a: Card = { id: 'x1', type: 'VIRUS', color: 'RED', variant: 'NORMAL', treatmentType: null, name: 'a' };
+    const b: Card = { id: 'x2', type: 'VIRUS', color: 'BLUE', variant: 'NORMAL', treatmentType: null, name: 'b' };
     state.decks.discardPile.push(a, b);
     const dto = buildClientState(state, 'p1', NOW);
     expect(dto.decks.discardPileCount).toBe(2);
@@ -99,7 +99,7 @@ describe('buildClientState', () => {
 
   it('el cuerpo de los rivales es visible pero no comparte referencias con el estado interno', () => {
     const state = makeGame();
-    const organ: Card = { id: 'o1', type: 'ORGAN', color: 'RED', treatmentType: null, name: 'o' };
+    const organ: Card = { id: 'o1', type: 'ORGAN', color: 'RED', variant: 'NORMAL', treatmentType: null, name: 'o' };
     state.players[1]?.body.push({ slotId: 's1', organCard: organ, modifiers: [], status: 'HEALTHY' });
 
     const dto = buildClientState(state, 'p1', NOW);

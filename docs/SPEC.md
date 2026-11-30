@@ -301,3 +301,79 @@ Cada vez que el servidor procesa `game:action`:
 - **Orden de Turno Inicial y Rotación en Revanchas (`game:start` y `game:rematch`):**
   - En la primera partida de una sala (`game:start`), el arreglo `turnState.turnOrder` se construye con los jugadores conectados colocando al Host (`isHost === true`) en la primera posición (`turnOrder[0]`), quien recibe el primer turno (`currentPlayerId = turnOrder[0]`).
   - En cada revancha (`game:rematch`), el primer turno rota circularmente al siguiente jugador: tomando el `turnOrder` de la partida anterior (filtrado por los jugadores que continúen con `isConnected === true`), se desplaza el primer elemento al final del arreglo (`[...prevOrder.slice(1), prevOrder[0]]`), de modo que el nuevo `turnOrder[0]` (y `currentPlayerId`) sea el siguiente jugador en la mesa.
+  
+  ---
+
+## 7. Sistema de Expansiones y `VIRUS_2` (Virus! 2 Evolution)
+
+### 7.1. Configuración Modular de Expansiones
+- `ExpansionId` se define como `'VIRUS_2' | 'HALLOWEEN'`.
+- `room:create` acepta `expansions?: ExpansionId[]` (Default: `[]`).
+- `GameState.config`, `ClientGameStateDTO.config` y `RoomUpdatedPayload.config` incluyen `expansions: ExpansionId[]`.
+- Si `expansions` está vacío (`[]`), el generador del mazo instancia únicamente las 68 cartas clásicas. Si incluye `'VIRUS_2'`, añade las **33 cartas oficiales** de la expansión (**101 cartas en total**).
+
+### 7.2. Extensión del Modelo de Cartas y Estado (`@virus/shared`)
+- `CardVariant`: `'NORMAL' | 'EVOLVED' | 'EXPERIMENTAL' | 'BIONIC'` (Default: `'NORMAL'` para las cartas base).
+- `CardColor` se amplía con `'BIONIC'`.
+- `TreatmentType` se amplía con:
+  - `'HAZMAT_SUIT'` (Traje de Protección)
+  - `'SECOND_OPINION'` (Segunda Opinión)
+  - `'OVERTIME'` (Horas Extra)
+  - `'QUARANTINE'` (Cuarentena)
+- `decks` en `GameState` añade `quarantinePile: Card[]`, y en `ClientGameStateDTO` añade `quarantinePile: Card[]` (visible públicamente en la zona de cuarentena). Al iniciar una revancha (`game:rematch`), se regenera el mazo completo recuperando todas las cartas de cuarentena.
+
+### 7.3. Composición Exacta de las 33 Cartas de `VIRUS_2`
+
+| Tipo (`CardType`) | Variante (`CardVariant`) | Color (`CardColor`) | Subtipo (`TreatmentType`) | Cantidad | Total |
+| :--- | :--- | :--- | :--- | :---: | :---: |
+| `ORGAN` | `NORMAL` | `RED`, `GREEN`, `BLUE`, `YELLOW` | `null` | 1 de cada color | 4 |
+| `ORGAN` | `BIONIC` | `BIONIC` | `null` | 1 | 1 |
+| `VIRUS` | `EVOLVED` | `RED`, `GREEN`, `BLUE`, `YELLOW` | `null` | 2 de cada color | 8 |
+| `VIRUS` | `EVOLVED` | `MULTICOLOR` | `null` | 1 | 1 |
+| `MEDICINE` | `EXPERIMENTAL` | `RED`, `GREEN`, `BLUE`, `YELLOW` | `null` | 1 de cada color | 4 |
+| `MEDICINE` | `EXPERIMENTAL` | `MULTICOLOR` | `null` | 3 | 3 |
+| `TREATMENT` | `NORMAL` | `NONE` | `HAZMAT_SUIT` (Traje de Protección) | 4 | 4 |
+| `TREATMENT` | `NORMAL` | `NONE` | `SECOND_OPINION` (Segunda Opinión) | 2 | 2 |
+| `TREATMENT` | `NORMAL` | `NONE` | `OVERTIME` (Horas Extra) | 2 | 2 |
+| `TREATMENT` | `NORMAL` | `NONE` | `QUARANTINE` (Cuarentena) | 4 | 4 |
+| **TOTAL EXPANSIÓN** | | | | | **33** |
+
+### 7.4. Reglas del Órgano Biónico, Virus Evolucionados y Medicinas Experimentales
+1. **Órgano Biónico (`color === 'BIONIC'`, `variant === 'BIONIC'`):**
+   - Cuenta como un órgano sano independiente para la victoria (ningún jugador puede tener dos órganos del mismo color; `BIONIC` es un sexto color único).
+   - No puede ser objetivo de ninguna carta `VIRUS` ni `MEDICINE` (ni normales, ni evolucionadas/experimentales, ni por `CONTAGION`).
+   - Al no tener 2 medicinas, su estado es permanentemente `HEALTHY` (nunca `IMMUNIZED`), por lo que **sí puede** ser robado con `ORGAN_THIEF`, intercambiado con `TRANSPLANT` o cambiado con `MEDICAL_ERROR`.
+2. **Virus Evolucionados (`type === 'VIRUS'`, `variant === 'EVOLVED'`):**
+   - Pueden infectar un órgano `HEALTHY`, destruir una vacuna en un órgano `VACCINATED` o extirpar un órgano `INFECTED` (siguiendo las reglas de compatibilidad de color de la sección 4.1).
+   - **Resistencia a Medicinas Normales:** Si un `OrganSlot` está `INFECTED` con un Virus Evolucionado (`modifiers[0].variant === 'EVOLVED'`), **ninguna Medicina `NORMAL` puede jugarse sobre él**. Solo puede ser curado por una Medicina `EXPERIMENTAL` (compatible en color o si el virus evolucionado es `MULTICOLOR`) o retirado mediante `QUARANTINE`.
+3. **Medicinas Experimentales (`type === 'MEDICINE'`, `variant === 'EXPERIMENTAL'`):**
+   - **Sobre órgano `INFECTED` (con virus `NORMAL` o `EVOLVED`):** Cura la infección enviando tanto el virus como la Medicina Experimental a `discardPile`, dejando el órgano `HEALTHY`.
+   - **Sobre órgano `HEALTHY` o `VACCINATED`:** Inmuniza el órgano **de forma instantánea**. Se añade la Medicina Experimental a `modifiers` y el estado del `OrganSlot` pasa directamente a **`'IMMUNIZED'`** (por lo que una Medicina Experimental aplicada a un órgano sano nunca queda en estado `VACCINATED` ni puede ser destruida por ningún virus).
+
+### 7.5. Reglas Exactas de los 4 Tratamientos de `VIRUS_2`
+
+1. **`QUARANTINE` (Cuarentena — 4 cartas):**
+   - **Objetivo:** `{ targetPlayerId: string, targetSlotId: string }` (cualquier `OrganSlot` propio o rival en estado `'INFECTED'`).
+   - **Efecto:** La carta `QUARANTINE` va a `discardPile`. El virus en `modifiers[0]` (sea `NORMAL` o `EVOLVED`) se retira del órgano (dejándolo `HEALTHY`) y se coloca en `decks.quarantinePile`, quedando fuera del juego por el resto de la partida actual.
+
+2. **`SECOND_OPINION` (Segunda Opinión — 2 cartas):**
+   - **Objetivo:** `{ targetPlayerId: string }` (un rival).
+   - **Efecto:** La carta `SECOND_OPINION` va a `discardPile` e intercambia las cartas restantes de `hand` del jugador activo con todo el arreglo `hand` del rival objetivo (el rival comenzará su próximo turno con las cartas que recibió).
+   - **Fase Post-Intercambio (`turnSubPhase: 'POST_SECOND_OPINION'`):** Si tras el intercambio el jugador activo recibió al menos 1 carta que tiene jugada válida en el tablero, el turno no termina de inmediato: el jugador activo puede **jugar opcionalmente 1 de las cartas recibidas** (`PLAY_CARD`), o bien pulsar **"Terminar Turno"** (`actionType: 'END_TURN'`), pero **tiene prohibido usar la acción `DISCARD`** en ese resto de turno. Al jugar esa carta opcional o enviar `END_TURN`, roba hasta tener 3 cartas y termina su turno.
+
+3. **`OVERTIME` (Horas Extra — 2 cartas):**
+   - **Objetivo:** `null`.
+   - **Efecto:** La carta `OVERTIME` va a `discardPile` y activa `turnSubPhase: 'OVERTIME'` con `remainingPlays = 2`. Permite al jugador activo jugar hasta las otras 2 cartas restantes de su mano en este mismo turno sin robar cartas entre medio. Durante `OVERTIME` no se permite `DISCARD`, pero el jugador puede enviar `actionType: 'END_TURN'` en cualquier momento si no desea (o no puede) jugar más cartas. Cuando `remainingPlays === 0`, se queda sin cartas en mano o envía `END_TURN`, roba hasta 3 cartas y pasa el turno.
+
+4. **`HAZMAT_SUIT` (Traje de Protección — 4 cartas):**
+   - **No se puede jugar en el turno propio como acción normal** (en el turno propio solo puede descartarse en modo `DISCARD`). Se juega exclusivamente **en el turno de otro jugador** como reacción.
+   - **Disparo de Ventana de Reacción (`PENDING_REACTION`):** Cuando el jugador activo juega una carta que afecta a uno o más rivales (`VIRUS` sobre órgano rival, `ORGAN_THIEF`, `TRANSPLANT` involucrando a un rival, `CONTAGION`, `MEDICAL_ERROR`, `SECOND_OPINION` o `LATEX_GLOVE`), el servidor verifica si alguno de los rivales afectados posee al menos una carta `HAZMAT_SUIT` en su `hand`.
+     - Si ningún rival afectado tiene `HAZMAT_SUIT` en mano: la jugada se resuelve de inmediato sin pausa.
+     - Si algún rival afectado tiene `HAZMAT_SUIT` en mano: el estado del turno entra en `pendingReaction` (con un temporizador de reacción de 12 segundos) notificando al rival afectado qué carta e intento de jugada se está ejecutando contra él.
+   - **Respuesta del Rival (`game:reaction` con `{ useHazmat: boolean, cardId?: string }`):**
+     - Si responde `useHazmat: false` (o expiran los 12s): el ataque se ejecuta normalmente.
+     - Si responde `useHazmat: true`: la carta `HAZMAT_SUIT` de su mano va a `discardPile`. **El defensor NO roba carta** (comenzará su próximo turno con una carta menos).
+       - **Si el ataque era `LATEX_GLOVE`:** todos los demás rivales descartan su mano, pero el defensor que usó `HAZMAT_SUIT` conserva intactas sus cartas restantes (y en su turno jugará normalmente con esas cartas).
+       - **Si el ataque era dirigido (`VIRUS`, `ORGAN_THIEF`, `TRANSPLANT`, `CONTAGION`, `MEDICAL_ERROR`, `SECOND_OPINION`):** el defensor queda inmune a esa carta. El servidor evalúa si existe otro objetivo válido en toda la mesa para esa carta (incluyendo al propio atacante y sus órganos, p. ej., infectarse su propio órgano o trasplantar entre otros jugadores):
+         - **Si NO existe ningún otro objetivo válido:** la carta atacante no tiene efecto, se envía a `discardPile` y la acción concluye.
+         - **Si SÍ existe al menos un objetivo válido:** el turno entra en `MUST_REDIRECT`, obligando al jugador activo a seleccionar un nuevo objetivo válido (excluyendo al jugador que usó el Traje de Protección). **Regla de No Encadenamiento:** Una jugada redirigida (`isRedirected: true`) **no puede ser respondida con otro `HAZMAT_SUIT`** (ni por otro rival ni por el propio atacante si se ve forzado a infectar su propio órgano).

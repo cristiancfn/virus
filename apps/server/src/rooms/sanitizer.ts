@@ -46,7 +46,10 @@ export function buildClientState(
   return {
     roomId: gameState.roomId,
     status: gameState.status,
-    config: { turnTimeoutSeconds: gameState.config.turnTimeoutSeconds },
+    config: {
+      turnTimeoutSeconds: gameState.config.turnTimeoutSeconds,
+      expansions: [...gameState.config.expansions],
+    },
     turnState: {
       currentPlayerId: gameState.turnState.currentPlayerId,
       isMyTurn:
@@ -60,6 +63,7 @@ export function buildClientState(
       drawPileCount: drawPile.length,
       discardPileCount: discardPile.length,
       topDiscardCard: topDiscard ? structuredClone(topDiscard) : null,
+      quarantinePile: structuredClone(gameState.decks.quarantinePile),
     },
     me: {
       playerId: viewer.playerId,
@@ -71,5 +75,8 @@ export function buildClientState(
     opponents,
     winnerId: gameState.winnerId,
     lastActionLog: gameState.lastActionLog ? structuredClone(gameState.lastActionLog) : null,
+    ...(gameState.turnSubPhase ? { turnSubPhase: gameState.turnSubPhase } : {}),
+    ...(gameState.remainingPlays !== undefined ? { remainingPlays: gameState.remainingPlays } : {}),
+    ...(gameState.pendingReaction ? { pendingReaction: structuredClone(gameState.pendingReaction) } : {}),
   };
 }

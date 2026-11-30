@@ -1,5 +1,6 @@
 import type {
   ActionLog,
+  ExpansionId,
   GameActionPayload,
   GameState,
   PlayCardTarget,
@@ -70,7 +71,7 @@ export function createInitialGameState(
   roomId: string,
   players: readonly NewPlayerInput[],
   ctx: EngineContext = defaultContext,
-  options: { turnTimeoutSeconds?: number } = {},
+  options: { turnTimeoutSeconds?: number; expansions?: ExpansionId[] } = {},
 ): GameState {
   if (
     players.length < DEFAULT_CONFIG.minPlayers ||
@@ -81,7 +82,12 @@ export function createInitialGameState(
     );
   }
 
-  let decks = { drawPile: createShuffledDeck(ctx.rng), discardPile: [] as GameState['decks']['discardPile'] };
+  const expansions = [...new Set(options.expansions ?? [])];
+  let decks: GameState['decks'] = {
+    drawPile: createShuffledDeck(ctx.rng, expansions),
+    discardPile: [],
+    quarantinePile: [],
+  };
   const serverPlayers: ServerPlayer[] = players.map((p) => {
     const drawn = drawCards(decks, HAND_SIZE, ctx.rng);
     decks = drawn.decks;
@@ -106,6 +112,7 @@ export function createInitialGameState(
     config: {
       ...DEFAULT_CONFIG,
       turnTimeoutSeconds: options.turnTimeoutSeconds ?? DEFAULT_CONFIG.turnTimeoutSeconds,
+      expansions,
     },
     turnState: {
       currentPlayerId: first.playerId,
@@ -149,6 +156,11 @@ export function advanceTurn(state: GameState, ctx: EngineContext = defaultContex
   let next = cloneState(state);
   const order = next.turnState.turnOrder;
   const now = ctx.now();
+
+  // Las sub-fases y ventanas de reacción pertenecen al turno que termina.
+  delete next.turnSubPhase;
+  delete next.remainingPlays;
+  delete next.pendingReaction;
 
   for (let i = 0; i < order.length; i++) {
     const idx = order.indexOf(next.turnState.currentPlayerId);
@@ -205,6 +217,14 @@ export function processAction(
     log = {
       actorId,
       actionType: 'DISCARD',
+      timestamp: new Date(now).toISOString(),
+    };
+  } else if (action.actionType === 'END_TURN') {
+    // SPEC §7.5: cierra SECOND_OPINION / OVERTIME; luego roba hasta 3 y termina el turno.
+    next = cloneState(state);
+    log = {
+      actorId,
+      actionType: 'END_TURN',
       timestamp: new Date(now).toISOString(),
     };
   } else {

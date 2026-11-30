@@ -1,5 +1,5 @@
-import { createDeck } from '@virus/shared';
-import type { Card, GameState } from '@virus/shared';
+import { createDeck as createSharedDeck } from '@virus/shared';
+import type { Card, ExpansionId, GameState } from '@virus/shared';
 
 /** Generador de números en [0, 1). Inyectable para que el motor sea determinista y testeable. */
 export type Rng = () => number;
@@ -17,9 +17,16 @@ export const defaultContext: EngineContext = {
 
 export type Decks = GameState['decks'];
 
-/** Genera el mazo ordenado de exactamente 68 cartas con ids únicos (SPEC §2). */
-export function generateDeck(): Card[] {
-  return createDeck();
+/**
+ * Genera el mazo ordenado con ids únicos: 68 cartas base (SPEC §2) o 101 si 'expansions'
+ * incluye 'VIRUS_2' (SPEC §7.3). Las cartas base llevan variant: 'NORMAL'.
+ */
+export function createDeck(expansions: ExpansionId[] = []): Card[] {
+  return createSharedDeck(expansions);
+}
+
+export function generateDeck(expansions: ExpansionId[] = []): Card[] {
+  return createDeck(expansions);
 }
 
 /** Fisher-Yates. No muta el arreglo original. */
@@ -35,8 +42,8 @@ export function shuffle<T>(items: readonly T[], rng: Rng = Math.random): T[] {
   return result;
 }
 
-export function createShuffledDeck(rng: Rng = Math.random): Card[] {
-  return shuffle(generateDeck(), rng);
+export function createShuffledDeck(rng: Rng = Math.random, expansions: ExpansionId[] = []): Card[] {
+  return shuffle(generateDeck(expansions), rng);
 }
 
 /**
@@ -44,13 +51,14 @@ export function createShuffledDeck(rng: Rng = Math.random): Card[] {
  * Si drawPile se agota: se roban las restantes, se baraja todo el discardPile
  * (Fisher-Yates), pasa a ser el nuevo drawPile (discardPile queda vacío) y se
  * termina de robar. Si aún así no alcanzan cartas, se devuelven las disponibles.
+ * La `quarantinePile` (si existe) se conserva intacta: nunca se recicla.
  * Pura: no muta `decks`.
  */
-export function drawCards(
-  decks: Decks,
+export function drawCards<D extends Pick<Decks, 'drawPile' | 'discardPile'>>(
+  decks: D,
   count: number,
   rng: Rng = Math.random,
-): { cards: Card[]; decks: Decks } {
+): { cards: Card[]; decks: D } {
   let drawPile = [...decks.drawPile];
   let discardPile = [...decks.discardPile];
   const cards: Card[] = [];
@@ -69,5 +77,5 @@ export function drawCards(
     takeFromDrawPile(remaining);
   }
 
-  return { cards, decks: { drawPile, discardPile } };
+  return { cards, decks: { ...decks, drawPile, discardPile } };
 }

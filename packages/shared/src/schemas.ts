@@ -18,13 +18,27 @@ export const roomIdSchema = z
 export const nicknameSchema = z.string().trim().min(1).max(20);
 
 export const cardTypeSchema = z.enum(['ORGAN', 'VIRUS', 'MEDICINE', 'TREATMENT']);
-export const cardColorSchema = z.enum(['RED', 'GREEN', 'BLUE', 'YELLOW', 'MULTICOLOR', 'NONE']);
+export const expansionIdSchema = z.enum(['VIRUS_2', 'HALLOWEEN']);
+export const cardVariantSchema = z.enum(['NORMAL', 'EVOLVED', 'EXPERIMENTAL', 'BIONIC']);
+export const cardColorSchema = z.enum([
+  'RED',
+  'GREEN',
+  'BLUE',
+  'YELLOW',
+  'MULTICOLOR',
+  'BIONIC',
+  'NONE',
+]);
 export const treatmentTypeSchema = z.enum([
   'TRANSPLANT',
   'ORGAN_THIEF',
   'CONTAGION',
   'LATEX_GLOVE',
   'MEDICAL_ERROR',
+  'HAZMAT_SUIT',
+  'SECOND_OPINION',
+  'OVERTIME',
+  'QUARANTINE',
 ]);
 export const organStatusSchema = z.enum(['HEALTHY', 'INFECTED', 'VACCINATED', 'IMMUNIZED']);
 export const roomStatusSchema = z.enum(['WAITING', 'IN_PROGRESS', 'FINISHED', 'ABANDONED']);
@@ -33,6 +47,7 @@ export const cardSchema = z.object({
   id: z.string(),
   type: cardTypeSchema,
   color: cardColorSchema,
+  variant: cardVariantSchema,
   treatmentType: treatmentTypeSchema.nullable(),
   name: z.string(),
 });
@@ -56,8 +71,15 @@ export const roomCreatePayloadSchema = z
   .object({
     nickname: nicknameSchema,
     turnTimeoutSeconds: turnTimeoutSecondsSchema.default(DEFAULT_CONFIG.turnTimeoutSeconds),
+    expansions: z
+      .array(expansionIdSchema)
+      .max(2)
+      .default([])
+      .transform((ids) => [...new Set(ids)]),
   })
   .strict();
+
+export const CreateRoomSchema = roomCreatePayloadSchema;
 
 export const roomJoinPayloadSchema = z
   .object({ roomId: roomIdSchema, nickname: nicknameSchema })
@@ -138,7 +160,28 @@ export const playCardActionSchema = z
   })
   .strict();
 
+export const endTurnActionSchema = z
+  .object({
+    roomId: roomIdSchema,
+    playerId: nonEmpty,
+    actionType: z.literal('END_TURN'),
+    payload: z.object({}).strict().optional(),
+  })
+  .strict();
+
 export const gameActionPayloadSchema = z.discriminatedUnion('actionType', [
   discardActionSchema,
   playCardActionSchema,
+  endTurnActionSchema,
 ]);
+
+// ---------- game:reaction (HAZMAT_SUIT, SPEC §7.5.4) ----------
+
+export const gameReactionPayloadSchema = z
+  .object({
+    roomId: roomIdSchema,
+    useHazmat: z.boolean(),
+    cardId: nonEmpty.optional(),
+  })
+  .strict();
+export const GameReactionSchema = gameReactionPayloadSchema;

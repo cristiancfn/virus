@@ -1,11 +1,24 @@
+export type ExpansionId = 'VIRUS_2' | 'HALLOWEEN';
+export type CardVariant = 'NORMAL' | 'EVOLVED' | 'EXPERIMENTAL' | 'BIONIC';
 export type CardType = 'ORGAN' | 'VIRUS' | 'MEDICINE' | 'TREATMENT';
-export type CardColor = 'RED' | 'GREEN' | 'BLUE' | 'YELLOW' | 'MULTICOLOR' | 'NONE';
+export type CardColor =
+  | 'RED'
+  | 'GREEN'
+  | 'BLUE'
+  | 'YELLOW'
+  | 'MULTICOLOR'
+  | 'BIONIC'
+  | 'NONE';
 export type TreatmentType =
   | 'TRANSPLANT'
   | 'ORGAN_THIEF'
   | 'CONTAGION'
   | 'LATEX_GLOVE'
-  | 'MEDICAL_ERROR';
+  | 'MEDICAL_ERROR'
+  | 'HAZMAT_SUIT'
+  | 'SECOND_OPINION'
+  | 'OVERTIME'
+  | 'QUARANTINE';
 export type OrganStatus = 'HEALTHY' | 'INFECTED' | 'VACCINATED' | 'IMMUNIZED';
 export type RoomStatus = 'WAITING' | 'IN_PROGRESS' | 'FINISHED' | 'ABANDONED';
 
@@ -13,6 +26,7 @@ export interface Card {
   id: string;
   type: CardType;
   color: CardColor;
+  variant: CardVariant; // 'NORMAL' en las 68 cartas base
   treatmentType: TreatmentType | null;
   name: string;
 }
@@ -39,10 +53,36 @@ export interface ServerPlayer {
 
 export interface ActionLog {
   actorId: string;
-  actionType: 'PLAY_CARD' | 'DISCARD' | 'AUTO_PASS' | 'LATEX_GLOVE_SKIP';
+  actionType: 'PLAY_CARD' | 'DISCARD' | 'AUTO_PASS' | 'LATEX_GLOVE_SKIP' | 'END_TURN';
   cardPlayed?: string;
   targets?: string[];
   timestamp: string;
+}
+
+/**
+ * Sub-fase del turno activo (SPEC §7.5). Ausente (`undefined`) durante un turno normal.
+ * - `POST_SECOND_OPINION`: tras `SECOND_OPINION`, se puede jugar opcionalmente 1 carta recibida o `END_TURN`.
+ * - `OVERTIME`: `HORAS EXTRA`; ver `remainingPlays`. Se puede cerrar con `END_TURN`.
+ * - `MUST_REDIRECT`: tras un `HAZMAT_SUIT`, el atacante debe elegir un nuevo objetivo válido.
+ */
+export type TurnSubPhase = 'POST_SECOND_OPINION' | 'OVERTIME' | 'MUST_REDIRECT';
+
+/**
+ * Ventana de reacción abierta cuando un rival afectado puede responder con `HAZMAT_SUIT`
+ * (SPEC §7.5.4). La carta atacante sigue en la mano del atacante hasta resolverse.
+ */
+export interface PendingReaction {
+  attackerId: string;
+  /** Rivales afectados con al menos un HAZMAT_SUIT en mano que aún pueden responder. */
+  defenderIds: string[];
+  /** Carta de ataque jugada (información pública). */
+  attackCard: Card;
+  /** Objetivo con el que se jugó la carta. */
+  target: PlayCardTarget;
+  /** Instante (ms epoch) en que expira la ventana (12 s) y el ataque se ejecuta. */
+  expiresAt: number;
+  /** true si es una jugada redirigida: no puede responderse con otro HAZMAT_SUIT. */
+  isRedirected: boolean;
 }
 
 export interface GameState {
@@ -54,6 +94,7 @@ export interface GameState {
     maxPlayers: number;
     organsToWin: number;
     turnTimeoutSeconds: number;
+    expansions: ExpansionId[];
   };
   turnState: {
     currentPlayerId: string;
@@ -65,10 +106,18 @@ export interface GameState {
   decks: {
     drawPile: Card[];
     discardPile: Card[];
+    /** Virus retirados por QUARANTINE: fuera de juego hasta la siguiente partida. */
+    quarantinePile: Card[];
   };
   players: ServerPlayer[];
   winnerId: string | null;
   lastActionLog: ActionLog | null;
+  /** Sub-fase opcional del turno activo (SPEC §7.5). */
+  turnSubPhase?: TurnSubPhase;
+  /** Jugadas restantes durante `turnSubPhase === 'OVERTIME'`. */
+  remainingPlays?: number;
+  /** Ventana de reacción HAZMAT_SUIT en curso (SPEC §7.5.4). */
+  pendingReaction?: PendingReaction;
 }
 
 // ---------- Estado sanitizado para el cliente ----------
@@ -87,6 +136,7 @@ export interface ClientGameStateDTO {
   status: RoomStatus;
   config: {
     turnTimeoutSeconds: number;
+    expansions: ExpansionId[];
   };
   turnState: {
     currentPlayerId: string;
@@ -99,6 +149,8 @@ export interface ClientGameStateDTO {
     drawPileCount: number;
     discardPileCount: number;
     topDiscardCard: Card | null;
+    /** Zona de cuarentena: pública. */
+    quarantinePile: Card[];
   };
   me: {
     playerId: string;
@@ -110,6 +162,9 @@ export interface ClientGameStateDTO {
   opponents: PublicOpponentDTO[];
   winnerId: string | null;
   lastActionLog: ActionLog | null;
+  turnSubPhase?: TurnSubPhase;
+  remainingPlays?: number;
+  pendingReaction?: PendingReaction;
 }
 
 // ---------- Protocolo WebSocket ----------
@@ -118,42 +173,56 @@ export type PlayCardTarget =
   | null
   | { targetPlayerId: string; targetSlotId: string }
   | {
-      firstPlayerId: string;
-      firstSlotId: string;
-      secondPlayerId: string;
-      secondSlotId: string;
-    }
+    firstPlayerId: string;
+    firstSlotId: string;
+    secondPlayerId: string;
+    secondSlotId: string;
+  }
   | {
-      transfers: Array<{
-        fromSlotId: string;
-        toPlayerId: string;
-        toSlotId: string;
-      }>;
-    }
+    transfers: Array<{
+      fromSlotId: string;
+      toPlayerId: string;
+      toSlotId: string;
+    }>;
+  }
   | { targetPlayerId: string };
 
 export type GameActionPayload =
   | {
-      roomId: string;
-      playerId: string;
-      actionType: 'DISCARD';
-      payload: {
-        cardIds: string[];
-      };
-    }
-  | {
-      roomId: string;
-      playerId: string;
-      actionType: 'PLAY_CARD';
-      payload: {
-        cardId: string;
-        target: PlayCardTarget;
-      };
+    roomId: string;
+    playerId: string;
+    actionType: 'DISCARD';
+    payload: {
+      cardIds: string[];
     };
+  }
+  | {
+    roomId: string;
+    playerId: string;
+    actionType: 'PLAY_CARD';
+    payload: {
+      cardId: string;
+      target: PlayCardTarget;
+    };
+  }
+  | {
+    /** Cierra `SECOND_OPINION` / `OVERTIME` (SPEC §7.5). */
+    roomId: string;
+    playerId: string;
+    actionType: 'END_TURN';
+    payload?: Record<string, never>;
+  };
+
+export interface GameReactionPayload {
+  roomId: string;
+  useHazmat: boolean;
+  cardId?: string;
+}
 
 export interface RoomCreatePayload {
   nickname: string;
   turnTimeoutSeconds?: number;
+  expansions?: ExpansionId[];
 }
 export interface RoomJoinPayload {
   roomId: string;
@@ -188,6 +257,7 @@ export interface RoomUpdatedPayload {
   status: RoomStatus;
   config: {
     turnTimeoutSeconds: number;
+    expansions: ExpansionId[];
   };
   players: {
     playerId: string;
@@ -215,6 +285,7 @@ export interface ClientToServerEvents {
   'room:reconnect': (payload: RoomReconnectPayload) => void;
   'game:start': (payload: GameStartPayload) => void;
   'game:action': (payload: GameActionPayload) => void;
+  'game:reaction': (payload: { roomId: string; useHazmat: boolean; cardId?: string }) => void;
   'game:force_skip': (payload: { roomId: string }) => void;
   'game:rematch': (payload: GameRematchPayload) => void;
 }

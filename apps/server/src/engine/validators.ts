@@ -25,7 +25,15 @@ export type EngineErrorCode =
   | 'ORGAN_IMMUNIZED'
   | 'ORGAN_NOT_HEALTHY'
   | 'SAME_PLAYER'
-  | 'EMPTY_TRANSFERS';
+  | 'EMPTY_TRANSFERS'
+  | 'BIONIC_ORGAN_PROTECTED'
+  | 'EVOLVED_VIRUS_RESISTANT'
+  | 'ORGAN_NOT_INFECTED'
+  | 'HAZMAT_REACTION_ONLY'
+  | 'TREATMENT_NOT_IMPLEMENTED'
+  | 'REACTION_PENDING'
+  | 'INVALID_PHASE'
+  | 'DISCARD_NOT_ALLOWED';
 
 export interface EngineError {
   code: EngineErrorCode;
@@ -52,13 +60,28 @@ export function findSlot(player: ServerPlayer, slotId: string): OrganSlot | unde
   return player.body.find((s) => s.slotId === slotId);
 }
 
-/** Estado derivado de los modificadores apilados (SPEC §4.2). */
+/**
+ * Estado derivado de los modificadores apilados (SPEC §4.2 y §7.4).
+ * Una Medicina EXPERIMENTAL apilada inmuniza el órgano de forma instantánea.
+ */
 export function computeOrganStatus(modifiers: readonly Card[]): OrganStatus {
   if (modifiers.some((m) => m.type === 'VIRUS')) return 'INFECTED';
-  const medicines = modifiers.filter((m) => m.type === 'MEDICINE').length;
-  if (medicines >= 2) return 'IMMUNIZED';
-  if (medicines === 1) return 'VACCINATED';
+  const medicines = modifiers.filter((m) => m.type === 'MEDICINE');
+  if (medicines.length >= 2 || medicines.some((m) => m.variant === 'EXPERIMENTAL')) {
+    return 'IMMUNIZED';
+  }
+  if (medicines.length === 1) return 'VACCINATED';
   return 'HEALTHY';
+}
+
+/** SPEC §7.4.1: el Órgano Biónico no admite ningún VIRUS ni MEDICINE. */
+export function isBionicSlot(slot: OrganSlot): boolean {
+  return slot.organCard.color === 'BIONIC' || slot.organCard.variant === 'BIONIC';
+}
+
+/** SPEC §7.4.2: el órgano está infectado con un Virus Evolucionado. */
+export function hasEvolvedVirus(slot: OrganSlot): boolean {
+  return slot.status === 'INFECTED' && slot.modifiers.some((m) => m.type === 'VIRUS' && m.variant === 'EVOLVED');
 }
 
 /** SPEC §4.1 (punto 1): compatibilidad base de color entre un modificador y el órgano. */
@@ -152,6 +175,9 @@ export function validateTurn(state: GameState, playerId: string): ValidationResu
   if (state.turnState.currentPlayerId !== playerId) {
     return fail('NOT_YOUR_TURN', 'No es tu turno.');
   }
+  if (state.pendingReaction) {
+    return fail('REACTION_PENDING', 'Hay una reacción pendiente: espera su resolución.');
+  }
   return OK;
 }
 
@@ -168,6 +194,9 @@ export function validateDiscard(
   if (!turn.ok) return turn;
   const player = findPlayer(state, playerId) as ServerPlayer;
 
+  if (state.turnSubPhase === 'POST_SECOND_OPINION' || state.turnSubPhase === 'OVERTIME') {
+    return fail('DISCARD_NOT_ALLOWED', 'No puedes descartar durante Segunda Opinión u Horas Extra.');
+  }
   if (cardIds.length < 1 || cardIds.length > MAX_DISCARD_CARDS) {
     return fail('INVALID_DISCARD_COUNT', 'Debes descartar entre 1 y 3 cartas.');
   }
@@ -222,6 +251,9 @@ function validateVirus(state: GameState, card: Card, target: PlayCardTarget): Va
   const owner = findPlayer(state, target.targetPlayerId);
   const slot = owner ? findSlot(owner, target.targetSlotId) : undefined;
   if (!owner || !slot) return fail('INVALID_TARGET', 'Órgano objetivo inexistente.');
+  if (isBionicSlot(slot)) {
+    return fail('BIONIC_ORGAN_PROTECTED', 'El Órgano Biónico no puede recibir virus.');
+  }
   if (!canModifierTargetSlot(card, slot)) {
     return fail('INCOMPATIBLE_COLOR', 'El virus no es compatible con ese órgano.');
   }
@@ -244,6 +276,15 @@ function validateMedicine(
   }
   const slot = findSlot(player, target.targetSlotId);
   if (!slot) return fail('INVALID_TARGET', 'Órgano objetivo inexistente.');
+  if (isBionicSlot(slot)) {
+    return fail('BIONIC_ORGAN_PROTECTED', 'El Órgano Biónico no puede recibir medicinas.');
+  }
+  if (hasEvolvedVirus(slot) && card.variant !== 'EXPERIMENTAL') {
+    return fail(
+      'EVOLVED_VIRUS_RESISTANT',
+      'Un Virus Evolucionado solo puede curarse con una Medicina Experimental.',
+    );
+  }
   if (!canModifierTargetSlot(card, slot)) {
     return fail('INCOMPATIBLE_COLOR', 'La medicina no es compatible con ese órgano.');
   }
@@ -272,6 +313,16 @@ function validateTreatment(
         : fail('INVALID_TARGET', 'El Guante de Látex no requiere objetivo.');
     case 'MEDICAL_ERROR':
       return validateMedicalError(state, player, target);
+    case 'QUARANTINE':
+      return validateQuarantine(state, target);
+    case 'HAZMAT_SUIT':
+      return fail(
+        'HAZMAT_REACTION_ONLY',
+        'El Traje de Protección solo puede usarse como reacción en el turno de otro jugador.',
+      );
+    case 'SECOND_OPINION':
+    case 'OVERTIME':
+      return fail('TREATMENT_NOT_IMPLEMENTED', 'Este tratamiento aún no está disponible.');
     default:
       return fail('INVALID_TARGET', 'Tratamiento desconocido.');
   }
@@ -359,6 +410,9 @@ function validateContagion(
     const dest = findPlayer(state, t.toPlayerId);
     const to = dest ? findSlot(dest, t.toSlotId) : undefined;
     if (!dest || !to) return fail('INVALID_TARGET', 'Órgano destino inexistente.');
+    if (isBionicSlot(to)) {
+      return fail('BIONIC_ORGAN_PROTECTED', 'El Órgano Biónico no puede recibir virus.');
+    }
     if (to.status !== 'HEALTHY') {
       return fail('ORGAN_NOT_HEALTHY', 'El órgano destino debe estar completamente libre.');
     }
@@ -366,6 +420,20 @@ function validateContagion(
     if (!virus || !isColorCompatible(virus, to)) {
       return fail('INCOMPATIBLE_COLOR', 'El virus no es compatible con el órgano destino.');
     }
+  }
+  return OK;
+}
+
+/** SPEC §7.5.1: retira el virus de cualquier órgano INFECTED (propio o rival). */
+function validateQuarantine(state: GameState, target: PlayCardTarget): ValidationResult {
+  if (target === null || !isSlotTarget(target)) {
+    return fail('INVALID_TARGET', 'La Cuarentena requiere un órgano infectado como objetivo.');
+  }
+  const owner = findPlayer(state, target.targetPlayerId);
+  const slot = owner ? findSlot(owner, target.targetSlotId) : undefined;
+  if (!owner || !slot) return fail('INVALID_TARGET', 'Órgano objetivo inexistente.');
+  if (slot.status !== 'INFECTED') {
+    return fail('ORGAN_NOT_INFECTED', 'El órgano objetivo no está infectado.');
   }
   return OK;
 }
@@ -391,9 +459,22 @@ function validateMedicalError(
 // Punto de entrada unificado
 // ---------------------------------------------------------------------------
 
+/** SPEC §7.5: END_TURN solo cierra POST_SECOND_OPINION u OVERTIME. */
+export function validateEndTurn(state: GameState, playerId: string): ValidationResult {
+  const turn = validateTurn(state, playerId);
+  if (!turn.ok) return turn;
+  if (state.turnSubPhase !== 'POST_SECOND_OPINION' && state.turnSubPhase !== 'OVERTIME') {
+    return fail('INVALID_PHASE', 'Solo puedes terminar el turno durante Segunda Opinión u Horas Extra.');
+  }
+  return OK;
+}
+
 export function validateAction(state: GameState, action: GameActionPayload): ValidationResult {
   if (action.actionType === 'DISCARD') {
     return validateDiscard(state, action.playerId, action.payload.cardIds);
+  }
+  if (action.actionType === 'END_TURN') {
+    return validateEndTurn(state, action.playerId);
   }
   return validatePlayCard(state, action.playerId, action.payload.cardId, action.payload.target);
 }

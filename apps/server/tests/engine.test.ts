@@ -49,6 +49,7 @@ const mk = (
   id: id ?? `c${++uid}`,
   type,
   color,
+  variant: 'NORMAL',
   treatmentType,
   name: `${type}-${color}${treatmentType ? `-${treatmentType}` : ''}`,
 });
@@ -93,7 +94,7 @@ function mkState(
     roomId: 'ROOM01',
     status: 'IN_PROGRESS',
     lastActivityTimestamp: 0,
-    config: { minPlayers: 2, maxPlayers: 6, organsToWin: 4, turnTimeoutSeconds: 45 },
+    config: { minPlayers: 2, maxPlayers: 6, organsToWin: 4, turnTimeoutSeconds: 45, expansions: [] },
     turnState: {
       currentPlayerId: specs[0]!.id,
       turnOrder: specs.map((s) => s.id),
@@ -101,7 +102,11 @@ function mkState(
       turnNumber: 1,
       turnStartedAt: 0,
     },
-    decks: { drawPile: opts.drawPile ?? filler(40), discardPile: opts.discardPile ?? [] },
+    decks: {
+      drawPile: opts.drawPile ?? filler(40),
+      discardPile: opts.discardPile ?? [],
+      quarantinePile: [],
+    },
     players,
     winnerId: null,
     lastActionLog: null,

@@ -4,6 +4,7 @@ import {
   ForceSkipSchema,
   LeaveRoomSchema,
   gameActionPayloadSchema,
+  gameReactionPayloadSchema,
   gameRematchPayloadSchema,
   gameStartPayloadSchema,
   roomCreatePayloadSchema,
@@ -198,6 +199,7 @@ export function createGameHandlers(
           payload.nickname,
           socket.id,
           payload.turnTimeoutSeconds,
+          payload.expansions,
         );
         if (!result.ok) return emitError(socket, result.error.code, result.error.message);
 
@@ -336,6 +338,21 @@ export function createGameHandlers(
         }
         broadcastState(room);
         scheduleTurnTimer(room);
+      }),
+    );
+
+    // HAZMAT_SUIT (SPEC §7.5.4): la resolución de la ventana de reacción llega en la Misión 9B.
+    // Por ahora solo se valida el payload y se rechaza si no hay una reacción pendiente.
+    socket.on(
+      'game:reaction',
+      guarded(socket, (raw) => {
+        const payload = parse(socket, gameReactionPayloadSchema, raw);
+        if (!payload) return;
+        const link = manager.getBySocket(socket.id);
+        if (!link || link.room.roomId !== payload.roomId) {
+          return emitError(socket, 'NOT_IN_ROOM', 'No perteneces a esta sala.');
+        }
+        return emitError(socket, 'NO_PENDING_REACTION', 'No hay ninguna reacción pendiente.');
       }),
     );
 

@@ -1,5 +1,11 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { GameState, RoomStatus, RoomUpdatedPayload, ServerPlayer } from '@virus/shared';
+import type {
+  ExpansionId,
+  GameState,
+  RoomStatus,
+  RoomUpdatedPayload,
+  ServerPlayer,
+} from '@virus/shared';
 import {
   DEFAULT_CONFIG,
   GC_ALL_DISCONNECTED_MS,
@@ -121,7 +127,10 @@ export class RoomManager {
     return {
       roomId: room.roomId,
       status: room.state.status,
-      config: { turnTimeoutSeconds: room.state.config.turnTimeoutSeconds },
+      config: {
+        turnTimeoutSeconds: room.state.config.turnTimeoutSeconds,
+        expansions: [...room.state.config.expansions],
+      },
       players: room.state.players.map((p) => ({
         playerId: p.playerId,
         nickname: p.nickname,
@@ -165,6 +174,7 @@ export class RoomManager {
     nickname: string,
     socketId: string,
     turnTimeoutSeconds: number = DEFAULT_CONFIG.turnTimeoutSeconds,
+    expansions: ExpansionId[] = [],
   ): RoomResult<{ room: Room; player: ServerPlayer }> {
     const roomId = this.generateRoomCode();
     if (!roomId) return fail('ROOM_CODE_EXHAUSTED', 'No se pudo generar un código de sala.');
@@ -177,7 +187,7 @@ export class RoomManager {
         roomId,
         status: 'WAITING',
         lastActivityTimestamp: this.now(),
-        config: { ...DEFAULT_CONFIG, turnTimeoutSeconds },
+        config: { ...DEFAULT_CONFIG, turnTimeoutSeconds, expansions: [...new Set(expansions)] },
         turnState: {
           currentPlayerId: '',
           turnOrder: [],
@@ -185,7 +195,7 @@ export class RoomManager {
           turnNumber: 0,
           turnStartedAt: 0,
         },
-        decks: { drawPile: [], discardPile: [] },
+        decks: { drawPile: [], discardPile: [], quarantinePile: [] },
         players: [player],
         winnerId: null,
         lastActionLog: null,
@@ -458,7 +468,11 @@ export class RoomManager {
         isConnected: true,
       })),
       ctx ?? { rng: Math.random, now: this.now },
-      { turnTimeoutSeconds: room.state.config.turnTimeoutSeconds },
+      {
+        turnTimeoutSeconds: room.state.config.turnTimeoutSeconds,
+        // La revancha conserva las expansiones: mazo completo regenerado y quarantinePile vacía.
+        expansions: room.state.config.expansions,
+      },
     );
     room.allDisconnectedSince = null;
     return { ok: true, room };
