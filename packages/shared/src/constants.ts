@@ -9,6 +9,8 @@ export const VIRUS_2_DECK_SIZE = DECK_SIZE + VIRUS_2_EXPANSION_SIZE;
 export const HAND_SIZE = 3;
 export const MAX_DISCARD_CARDS = 3;
 export const LATEX_GLOVE_REFILL = 3;
+/** Duración de la ventana de reacción de HAZMAT_SUIT (SPEC §7.5.4). */
+export const HAZMAT_REACTION_TIMEOUT_MS = 12_000;
 
 export const DEFAULT_CONFIG = {
   minPlayers: 2,

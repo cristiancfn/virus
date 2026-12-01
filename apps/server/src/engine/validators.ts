@@ -33,7 +33,13 @@ export type EngineErrorCode =
   | 'TREATMENT_NOT_IMPLEMENTED'
   | 'REACTION_PENDING'
   | 'INVALID_PHASE'
-  | 'DISCARD_NOT_ALLOWED';
+  | 'DISCARD_NOT_ALLOWED'
+  | 'REDIRECT_REQUIRED'
+  | 'EXCLUDED_TARGET'
+  | 'NO_PENDING_REACTION'
+  | 'NOT_A_DEFENDER'
+  | 'ALREADY_RESPONDED'
+  | 'INVALID_REACTION';
 
 export interface EngineError {
   code: EngineErrorCode;
@@ -194,8 +200,15 @@ export function validateDiscard(
   if (!turn.ok) return turn;
   const player = findPlayer(state, playerId) as ServerPlayer;
 
-  if (state.turnSubPhase === 'POST_SECOND_OPINION' || state.turnSubPhase === 'OVERTIME') {
-    return fail('DISCARD_NOT_ALLOWED', 'No puedes descartar durante Segunda Opinión u Horas Extra.');
+  if (
+    state.turnSubPhase === 'POST_SECOND_OPINION' ||
+    state.turnSubPhase === 'OVERTIME' ||
+    state.turnSubPhase === 'MUST_REDIRECT'
+  ) {
+    return fail(
+      'DISCARD_NOT_ALLOWED',
+      'No puedes descartar durante Segunda Opinión, Horas Extra ni una redirección obligatoria.',
+    );
   }
   if (cardIds.length < 1 || cardIds.length > MAX_DISCARD_CARDS) {
     return fail('INVALID_DISCARD_COUNT', 'Debes descartar entre 1 y 3 cartas.');
@@ -224,6 +237,47 @@ export function validatePlayCard(
   const card = player.hand.find((c) => c.id === cardId);
   if (!card) return fail('CARD_NOT_IN_HAND', 'La carta no está en tu mano.');
 
+  if (state.turnSubPhase === 'MUST_REDIRECT') {
+    // SPEC §7.5.4: solo se admite la carta atacante, hacia un objetivo que excluya al defensor.
+    const redirect = state.pendingRedirect;
+    if (!redirect || redirect.card.id !== card.id) {
+      return fail('REDIRECT_REQUIRED', 'Debes redirigir la carta bloqueada por el Traje de Protección.');
+    }
+    const result = validatePlayTarget(state, player, card, target);
+    if (!result.ok) return result;
+    const involved = involvedPlayerIds(card, target);
+    if (involved.some((id) => redirect.excludedPlayerIds.includes(id))) {
+      return fail('EXCLUDED_TARGET', 'No puedes redirigir la jugada hacia el jugador que se protegió.');
+    }
+    return OK;
+  }
+
+  return validatePlayTarget(state, player, card, target);
+}
+
+/**
+ * Jugadores sobre los que recae el efecto de una carta según su objetivo (el propio atacante
+ * puede aparecer, p. ej. un VIRUS sobre su órgano o un TRANSPLANT que lo incluye).
+ * `LATEX_GLOVE` no tiene objetivo explícito: se resuelve aparte (afecta a todos los rivales).
+ */
+export function involvedPlayerIds(card: Card, target: PlayCardTarget): string[] {
+  if (target === null) return [];
+  if (isContagionTarget(target)) return [...new Set(target.transfers.map((t) => t.toPlayerId))];
+  if (isTransplantTarget(target)) return [target.firstPlayerId, target.secondPlayerId];
+  if (card.type === 'MEDICINE') return [];
+  return [target.targetPlayerId];
+}
+
+/**
+ * Validación de dominio de la jugada (carta + objetivo) sin comprobar turno ni mano.
+ * Reutilizada por el motor para enumerar objetivos válidos de una redirección.
+ */
+export function validatePlayTarget(
+  state: GameState,
+  player: ServerPlayer,
+  card: Card,
+  target: PlayCardTarget,
+): ValidationResult {
   switch (card.type) {
     case 'ORGAN':
       return validateOrgan(player, card, target);
@@ -321,8 +375,12 @@ function validateTreatment(
         'El Traje de Protección solo puede usarse como reacción en el turno de otro jugador.',
       );
     case 'SECOND_OPINION':
+      // SPEC §7.5.2: mismo contrato de objetivo que MEDICAL_ERROR ({ targetPlayerId } de un rival).
+      return validateMedicalError(state, player, target);
     case 'OVERTIME':
-      return fail('TREATMENT_NOT_IMPLEMENTED', 'Este tratamiento aún no está disponible.');
+      return target === null
+        ? OK
+        : fail('INVALID_TARGET', 'Horas Extra no requiere objetivo.');
     default:
       return fail('INVALID_TARGET', 'Tratamiento desconocido.');
   }

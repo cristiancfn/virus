@@ -8,6 +8,8 @@ export type Rng = () => number;
 export interface EngineContext {
   rng: Rng;
   now: () => number;
+  /** Duración de la ventana de reacción de HAZMAT_SUIT en ms (default 12 s; reducible en tests). */
+  reactionTimeoutMs?: number;
 }
 
 export const defaultContext: EngineContext = {

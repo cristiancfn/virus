@@ -15,9 +15,16 @@ import type { DisconnectResult } from '../rooms/roomManager';
 import type {
   ClientToServerEvents,
   GameActionPayload,
+  GameState,
   ServerToClientEvents,
 } from '@virus/shared';
-import { autoPass, defaultContext, processAction } from '../engine';
+import {
+  autoPass,
+  defaultContext,
+  expireReaction,
+  processAction,
+  processReaction,
+} from '../engine';
 import type { EngineContext } from '../engine';
 import { buildClientState } from '../rooms/sanitizer';
 import type { Room, RoomManager } from '../rooms/roomManager';
@@ -28,6 +35,8 @@ export type VirusSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
 export interface GameHandlersOptions {
   /** Contexto del motor (rng y reloj). Inyectable para tests. */
   ctx?: EngineContext;
+  /** Duración de la ventana de reacción de HAZMAT_SUIT (default 12 s). Reducible en tests. */
+  reactionTimeoutMs?: number;
 }
 
 export interface GameHandlers {
@@ -41,8 +50,15 @@ export function createGameHandlers(
   manager: RoomManager,
   options: GameHandlersOptions = {},
 ): GameHandlers {
-  const ctx = options.ctx ?? defaultContext;
+  const ctx: EngineContext = {
+    ...(options.ctx ?? defaultContext),
+    ...(options.reactionTimeoutMs !== undefined
+      ? { reactionTimeoutMs: options.reactionTimeoutMs }
+      : {}),
+  };
   const turnTimers = new Map<string, NodeJS.Timeout>();
+  /** Temporizador de la ventana de reacción (12 s): sustituye al del turno mientras está abierta. */
+  const reactionTimers = new Map<string, NodeJS.Timeout>();
 
   // -------------------------------------------------------------------------
   // Utilidades
@@ -120,6 +136,27 @@ export function createGameHandlers(
       clearTimeout(timer);
       turnTimers.delete(roomId);
     }
+    const reactionTimer = reactionTimers.get(roomId);
+    if (reactionTimer) {
+      clearTimeout(reactionTimer);
+      reactionTimers.delete(roomId);
+    }
+  };
+
+  /**
+   * Aplica el nuevo estado devuelto por el motor, lo difunde (o cierra la partida) y reprograma
+   * el temporizador que corresponda (turno o ventana de reacción).
+   */
+  const commitState = (room: Room, state: GameState): void => {
+    manager.setState(room.roomId, state);
+    if (state.status === 'FINISHED') {
+      clearTurnTimer(room.roomId);
+      broadcastGameOver(room);
+      broadcastRoomUpdated(room);
+      return;
+    }
+    broadcastState(room);
+    scheduleTurnTimer(room);
   };
 
   const handleTurnTimeout = (roomId: string, turnNumber: number): void => {
@@ -128,15 +165,30 @@ export function createGameHandlers(
     // Guarda contra timers obsoletos: el turno ya avanzó o la partida terminó.
     if (!room || room.state.status !== 'IN_PROGRESS') return;
     if (room.state.turnState.turnNumber !== turnNumber) return;
+    if (room.state.pendingReaction) return; // el reloj del turno está en pausa
 
     try {
       const result = autoPass(room.state, ctx);
       if (!result.ok) return;
-      manager.setState(roomId, result.state);
-      broadcastState(room);
-      scheduleTurnTimer(room);
+      commitState(room, result.state);
     } catch (err) {
       console.error('[sockets] auto-pass failed', err);
+    }
+  };
+
+  /** Vence la ventana de 12 s: los defensores pendientes cuentan como `useHazmat: false`. */
+  const handleReactionTimeout = (roomId: string, expiresAt: number): void => {
+    reactionTimers.delete(roomId);
+    const room = manager.getRoom(roomId);
+    if (!room || room.state.status !== 'IN_PROGRESS') return;
+    if (room.state.pendingReaction?.expiresAt !== expiresAt) return; // timer obsoleto
+
+    try {
+      const result = expireReaction(room.state, ctx);
+      if (!result.ok) return;
+      commitState(room, result.state);
+    } catch (err) {
+      console.error('[sockets] reaction expiry failed', err);
     }
   };
 
@@ -145,6 +197,18 @@ export function createGameHandlers(
     const { state } = room;
     // Sin jugadores conectados no tiene sentido avanzar turnos en vacío; se reanuda al reconectar.
     if (state.status !== 'IN_PROGRESS' || !hasConnectedPlayers(room)) return;
+
+    // Ventana de reacción abierta: el temporizador del turno queda en pausa y corre el de 12 s.
+    if (state.pendingReaction) {
+      const { expiresAt } = state.pendingReaction;
+      const timer = setTimeout(
+        () => handleReactionTimeout(room.roomId, expiresAt),
+        Math.max(0, expiresAt - ctx.now()),
+      );
+      timer.unref();
+      reactionTimers.set(room.roomId, timer);
+      return;
+    }
 
     const deadline = state.turnState.turnStartedAt + state.config.turnTimeoutSeconds * 1000;
     const delay = Math.max(0, deadline - ctx.now());
@@ -161,7 +225,15 @@ export function createGameHandlers(
    * desconectados), el turno se reinicia desde ahora y se reactiva el timer.
    */
   const resumeTurnTimerIfStopped = (room: Room): void => {
-    if (room.state.status === 'IN_PROGRESS' && !turnTimers.has(room.roomId)) {
+    if (
+      room.state.status === 'IN_PROGRESS' &&
+      !turnTimers.has(room.roomId) &&
+      !reactionTimers.has(room.roomId)
+    ) {
+      if (room.state.pendingReaction) {
+        scheduleTurnTimer(room);
+        return;
+      }
       manager.setState(room.roomId, {
         ...room.state,
         turnState: { ...room.state.turnState, turnStartedAt: ctx.now() },
@@ -170,12 +242,31 @@ export function createGameHandlers(
     }
   };
 
+  /**
+   * Un defensor que se desconecta durante la ventana de reacción responde `useHazmat: false`
+   * (SPEC §7.5.4). Se aplica antes de notificar la salida para que el estado ya esté resuelto.
+   */
+  const declineForDetachedDefender = (room: Room, playerId: string): void => {
+    const pending = room.state.pendingReaction;
+    if (!pending || !pending.defenderIds.includes(playerId) || pending.responses[playerId]) return;
+    const result = processReaction(room.state, playerId, { useHazmat: false }, ctx);
+    if (!result.ok) return;
+    manager.setState(room.roomId, result.state);
+    if (result.state.status === 'FINISHED') {
+      clearTurnTimer(room.roomId);
+      broadcastGameOver(room);
+      return;
+    }
+    scheduleTurnTimer(room);
+  };
+
   /** Notifica a la sala tras una salida (`room:leave`) o desconexión. */
   const afterPlayerDetached = (result: DisconnectResult | null): void => {
     if (!result || result.roomDeleted) return;
     const room = manager.getRoom(result.roomId);
     if (!room) return;
 
+    declineForDetachedDefender(room, result.playerId);
     if (!hasConnectedPlayers(room)) clearTurnTimer(room.roomId);
     broadcastRoomUpdated(room);
     if (room.state.status !== 'WAITING') broadcastState(room);
@@ -329,20 +420,13 @@ export function createGameHandlers(
           return emitError(socket, result.error.code, result.error.message);
         }
 
-        manager.setState(room.roomId, result.state);
-        if (result.state.status === 'FINISHED') {
-          clearTurnTimer(room.roomId);
-          broadcastGameOver(room);
-          broadcastRoomUpdated(room);
-          return;
-        }
-        broadcastState(room);
-        scheduleTurnTimer(room);
+        // Puede abrir una ventana de reacción (HAZMAT_SUIT): commitState pausa el timer del turno.
+        commitState(room, result.state);
       }),
     );
 
-    // HAZMAT_SUIT (SPEC §7.5.4): la resolución de la ventana de reacción llega en la Misión 9B.
-    // Por ahora solo se valida el payload y se rechaza si no hay una reacción pendiente.
+    // HAZMAT_SUIT (SPEC §7.5.4): decisión de un defensor. El jugador sale de la identidad del
+    // socket vinculado (nunca del payload) y el motor valida que sea un defensor pendiente.
     socket.on(
       'game:reaction',
       guarded(socket, (raw) => {
@@ -352,7 +436,17 @@ export function createGameHandlers(
         if (!link || link.room.roomId !== payload.roomId) {
           return emitError(socket, 'NOT_IN_ROOM', 'No perteneces a esta sala.');
         }
-        return emitError(socket, 'NO_PENDING_REACTION', 'No hay ninguna reacción pendiente.');
+
+        const { room, player } = link;
+        const result = processReaction(
+          room.state,
+          player.playerId,
+          { useHazmat: payload.useHazmat, ...(payload.cardId ? { cardId: payload.cardId } : {}) },
+          ctx,
+        );
+        if (!result.ok) return emitError(socket, result.error.code, result.error.message);
+
+        commitState(room, result.state);
       }),
     );
 
@@ -392,9 +486,7 @@ export function createGameHandlers(
         const result = autoPass(room.state, ctx);
         if (!result.ok) return emitError(socket, result.error.code, result.error.message);
 
-        manager.setState(room.roomId, result.state);
-        broadcastState(room);
-        scheduleTurnTimer(room);
+        commitState(room, result.state);
       }),
     );
 
@@ -409,7 +501,9 @@ export function createGameHandlers(
 
   const dispose = (): void => {
     for (const timer of turnTimers.values()) clearTimeout(timer);
+    for (const timer of reactionTimers.values()) clearTimeout(timer);
     turnTimers.clear();
+    reactionTimers.clear();
   };
 
   return { onConnection, dispose };

@@ -7,6 +7,7 @@ import { Server } from 'socket.io';
 import type { ClientToServerEvents, ServerToClientEvents } from '@virus/shared';
 import { RoomManager } from './rooms/roomManager';
 import { createGameHandlers } from './sockets/gameHandlers';
+import type { GameHandlersOptions } from './sockets/gameHandlers';
 
 /** `CLIENT_ORIGIN` admite varios orígenes separados por coma; `*` (o vacío) permite cualquiera. */
 export function parseClientOrigin(raw: string | undefined): string[] | '*' {
@@ -37,6 +38,7 @@ export interface VirusServerInstance {
 
 export function createVirusServer(
   clientOrigin: string[] | '*' = parseClientOrigin(process.env.CLIENT_ORIGIN),
+  handlerOptions: GameHandlersOptions = {},
 ): VirusServerInstance {
   const app = createApp(clientOrigin);
   const httpServer = createServer(app);
@@ -45,7 +47,7 @@ export function createVirusServer(
   });
 
   const rooms = new RoomManager();
-  const handlers = createGameHandlers(io, rooms);
+  const handlers = createGameHandlers(io, rooms, handlerOptions);
   io.on('connection', handlers.onConnection);
   rooms.startGarbageCollector();
 

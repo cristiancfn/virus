@@ -1,4 +1,9 @@
-import type { ClientGameStateDTO, GameState, PublicOpponentDTO } from '@virus/shared';
+import type {
+  ClientGameStateDTO,
+  ClientPendingReaction,
+  GameState,
+  PublicOpponentDTO,
+} from '@virus/shared';
 
 /**
  * Segundos restantes del turno actual (SPEC §3.3). Solo tiene sentido con la partida
@@ -6,8 +11,44 @@ import type { ClientGameStateDTO, GameState, PublicOpponentDTO } from '@virus/sh
  */
 export function computeTurnRemainingSeconds(state: GameState, now: number): number {
   if (state.status !== 'IN_PROGRESS') return 0;
+  // Con una ventana de reacción abierta el reloj del turno está en pausa (SPEC §7.5.4).
+  const effectiveNow = state.pendingReaction ? Math.min(now, state.pendingReaction.openedAt) : now;
   const deadline = state.turnState.turnStartedAt + state.config.turnTimeoutSeconds * 1000;
-  return Math.max(0, Math.ceil((deadline - now) / 1000));
+  return Math.max(0, Math.ceil((deadline - effectiveNow) / 1000));
+}
+
+/**
+ * Vista de pendingReaction por espectador (SPEC §7.5.4): solo un defensor que aún no respondió
+ * recibe el detalle para reaccionar; el resto ve un resumen sin defenderIds para no delatar
+ * quién tiene HAZMAT_SUIT en mano.
+ */
+export function buildPendingReactionView(
+  state: GameState,
+  viewerPlayerId: string,
+): ClientPendingReaction | undefined {
+  const pending = state.pendingReaction;
+  if (!pending) return undefined;
+
+  const canReact =
+    pending.defenderIds.includes(viewerPlayerId) && !pending.responses[viewerPlayerId];
+  if (canReact) {
+    return {
+      attackerId: pending.attackerId,
+      attackCard: structuredClone(pending.attackCard),
+      target: structuredClone(pending.target),
+      expiresAt: pending.expiresAt,
+      isRedirected: pending.isRedirected,
+      canReact: true,
+      defenderIds: [viewerPlayerId],
+    };
+  }
+  return {
+    attackerId: pending.attackerId,
+    attackCard: structuredClone(pending.attackCard),
+    expiresAt: pending.expiresAt,
+    isRedirected: pending.isRedirected,
+    canReact: false,
+  };
 }
 
 /**
@@ -77,6 +118,9 @@ export function buildClientState(
     lastActionLog: gameState.lastActionLog ? structuredClone(gameState.lastActionLog) : null,
     ...(gameState.turnSubPhase ? { turnSubPhase: gameState.turnSubPhase } : {}),
     ...(gameState.remainingPlays !== undefined ? { remainingPlays: gameState.remainingPlays } : {}),
-    ...(gameState.pendingReaction ? { pendingReaction: structuredClone(gameState.pendingReaction) } : {}),
+    ...(gameState.pendingReaction
+      ? { pendingReaction: buildPendingReactionView(gameState, viewerPlayerId) }
+      : {}),
+    ...(gameState.pendingRedirect ? { pendingRedirect: structuredClone(gameState.pendingRedirect) } : {}),
   };
 }

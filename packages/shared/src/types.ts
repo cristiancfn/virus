@@ -83,7 +83,48 @@ export interface PendingReaction {
   expiresAt: number;
   /** true si es una jugada redirigida: no puede responderse con otro HAZMAT_SUIT. */
   isRedirected: boolean;
+  /** Instante (ms epoch) en que se abrió la ventana; sirve para devolver al turno el tiempo pausado. */
+  openedAt: number;
+  /**
+   * Decisiones ya registradas, por `playerId` de defensor. La ventana se resuelve cuando todos los
+   * defensores respondieron o vencen los 12 s (los pendientes cuentan como `useHazmat: false`).
+   */
+  responses: Record<string, { useHazmat: boolean; cardId?: string }>;
 }
+
+/**
+ * Redirección obligatoria (`turnSubPhase === 'MUST_REDIRECT'`) tras un `HAZMAT_SUIT` (SPEC §7.5.4).
+ * El atacante debe jugar `card` de nuevo contra un objetivo válido que no involucre a
+ * `excludedPlayerIds`. La jugada resultante es `isRedirected` y no admite otro `HAZMAT_SUIT`.
+ */
+export interface PendingRedirect {
+  card: Card;
+  excludedPlayerIds: string[];
+  isRedirected: true;
+}
+
+/** Vista de `pendingReaction` para quien NO puede reaccionar (no revela quién tiene HAZMAT_SUIT). */
+export interface PendingReactionSummaryDTO {
+  attackerId: string;
+  attackCard: Card;
+  expiresAt: number;
+  isRedirected: boolean;
+  canReact: false;
+}
+
+/** Vista de `pendingReaction` para un defensor que aún no respondió. */
+export interface PendingReactionDefenderDTO {
+  attackerId: string;
+  attackCard: Card;
+  target: PlayCardTarget;
+  expiresAt: number;
+  isRedirected: boolean;
+  canReact: true;
+  /** Solo contiene al propio espectador: nunca se filtran los demás defensores. */
+  defenderIds: string[];
+}
+
+export type ClientPendingReaction = PendingReactionSummaryDTO | PendingReactionDefenderDTO;
 
 export interface GameState {
   roomId: string;
@@ -118,6 +159,10 @@ export interface GameState {
   remainingPlays?: number;
   /** Ventana de reacción HAZMAT_SUIT en curso (SPEC §7.5.4). */
   pendingReaction?: PendingReaction;
+  /** Redirección obligatoria en curso (`turnSubPhase === 'MUST_REDIRECT'`). */
+  pendingRedirect?: PendingRedirect;
+  /** INTERNO: sub-fase a restaurar tras resolver la redirección (OVERTIME / POST_SECOND_OPINION). */
+  resumeSubPhase?: 'POST_SECOND_OPINION' | 'OVERTIME';
 }
 
 // ---------- Estado sanitizado para el cliente ----------
@@ -164,7 +209,9 @@ export interface ClientGameStateDTO {
   lastActionLog: ActionLog | null;
   turnSubPhase?: TurnSubPhase;
   remainingPlays?: number;
-  pendingReaction?: PendingReaction;
+  /** Vista filtrada por espectador: ver `ClientPendingReaction`. */
+  pendingReaction?: ClientPendingReaction;
+  pendingRedirect?: PendingRedirect;
 }
 
 // ---------- Protocolo WebSocket ----------

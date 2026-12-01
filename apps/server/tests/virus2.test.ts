@@ -656,6 +656,8 @@ describe('END_TURN y tratamientos de la 9B', () => {
       target: null,
       expiresAt: 1,
       isRedirected: false,
+      openedAt: 0,
+      responses: {},
     };
     expect(errorCode(endTurn(s, 'A'))).toBe('REACTION_PENDING');
   });

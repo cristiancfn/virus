@@ -1,16 +1,24 @@
 import type {
   ActionLog,
+  Card,
   ExpansionId,
   GameActionPayload,
   GameState,
+  PendingReaction,
   PlayCardTarget,
   ServerPlayer,
 } from '@virus/shared';
-import { DEFAULT_CONFIG, HAND_SIZE, LATEX_GLOVE_REFILL } from '@virus/shared';
+import {
+  DEFAULT_CONFIG,
+  HAND_SIZE,
+  HAZMAT_REACTION_TIMEOUT_MS,
+  LATEX_GLOVE_REFILL,
+} from '@virus/shared';
 import { createShuffledDeck, defaultContext, drawCards } from './deck';
 import type { EngineContext } from './deck';
 import { applyDiscard, applyPlayCard, cloneState, drawForPlayer, refillHand } from './mutators';
-import { countHealthyOrgans, validateAction } from './validators';
+import { enumerateRedirectTargets, findHazmatDefenders, isHazmat, isLatexGlove } from './reactions';
+import { countHealthyOrgans, findPlayer, validateAction } from './validators';
 import type { EngineError } from './validators';
 
 export type ActionResult =
@@ -161,6 +169,8 @@ export function advanceTurn(state: GameState, ctx: EngineContext = defaultContex
   delete next.turnSubPhase;
   delete next.remainingPlays;
   delete next.pendingReaction;
+  delete next.pendingRedirect;
+  delete next.resumeSubPhase;
 
   for (let i = 0; i < order.length; i++) {
     const idx = order.indexOf(next.turnState.currentPlayerId);
@@ -182,8 +192,9 @@ export function advanceTurn(state: GameState, ctx: EngineContext = defaultContex
   return next;
 }
 
+
 // ---------------------------------------------------------------------------
-// Pipeline transaccional (SPEC §5.3)
+// Pipeline transaccional (SPEC §5.3) y flujo de sub-fases (SPEC §7.5)
 // ---------------------------------------------------------------------------
 
 function collectTargets(target: PlayCardTarget): string[] | undefined {
@@ -193,9 +204,183 @@ function collectTargets(target: PlayCardTarget): string[] | undefined {
   return [target.targetPlayerId];
 }
 
+function engineError(code: EngineError['code'], message: string): ActionResult {
+  return { ok: false, error: { code, message } };
+}
+
+function requirePlayer(state: GameState, playerId: string): ServerPlayer {
+  const player = findPlayer(state, playerId);
+  if (!player) throw new Error(`Invariant: player ${playerId} not found`);
+  return player;
+}
+
+function playLog(
+  actorId: string,
+  card: Card,
+  target: PlayCardTarget,
+  ctx: EngineContext,
+): ActionLog {
+  const targets = collectTargets(target);
+  return {
+    actorId,
+    actionType: 'PLAY_CARD',
+    cardPlayed: card.id,
+    ...(targets ? { targets } : {}),
+    timestamp: new Date(ctx.now()).toISOString(),
+  };
+}
+
+/** Pasos 4-6: repone la mano hasta 3, verifica victoria y avanza el turno. */
+function closeTurn(
+  state: GameState,
+  actorId: string,
+  log: ActionLog,
+  ctx: EngineContext,
+): GameState {
+  const next = refillHand(state, actorId, ctx.rng);
+  next.lastActivityTimestamp = ctx.now();
+  next.lastActionLog = log;
+
+  const winnerId = findWinner(next);
+  if (winnerId) {
+    next.winnerId = winnerId;
+    next.status = 'FINISHED';
+    return next;
+  }
+  return advanceTurn(next, ctx);
+}
+
+/** Limpia la redirección y restaura la sub-fase que había antes de `MUST_REDIRECT`. */
+function leaveRedirect(state: GameState): void {
+  if (state.resumeSubPhase) state.turnSubPhase = state.resumeSubPhase;
+  else delete state.turnSubPhase;
+  delete state.resumeSubPhase;
+  delete state.pendingRedirect;
+}
+
+/**
+ * Cierre de una jugada ya aplicada al tablero (`PLAY_CARD`). `state.turnSubPhase` y
+ * `state.remainingPlays` describen la fase vigente ANTES de la jugada.
+ *
+ * - `OVERTIME` (carta): activa/amplía la sub-fase `OVERTIME` (sin robar). Con mano vacía cierra.
+ * - Dentro de `OVERTIME`: descuenta una jugada; sin jugadas o sin cartas cierra el turno.
+ * - `SECOND_OPINION` (con efecto): abre `POST_SECOND_OPINION` si quedan cartas en mano.
+ * - Cualquier otra jugada (o `POST_SECOND_OPINION`): repone a 3 y avanza el turno.
+ * `effectApplied === false` indica una jugada anulada (sin efecto): se trata como jugada común.
+ */
+function concludePlay(
+  state: GameState,
+  actorId: string,
+  card: Card,
+  effectApplied: boolean,
+  log: ActionLog,
+  ctx: EngineContext,
+): GameState {
+  const next = cloneState(state);
+  next.lastActivityTimestamp = ctx.now();
+  next.lastActionLog = log;
+
+  const actor = requirePlayer(next, actorId);
+  const prevPhase = next.turnSubPhase;
+  const prevRemaining = next.remainingPlays ?? 0;
+
+  /** El turno sigue abierto: solo se comprueba la victoria inmediata. */
+  const keepOpen = (phase: 'OVERTIME' | 'POST_SECOND_OPINION', remaining: number): GameState => {
+    const winnerId = findWinner(next);
+    if (winnerId) {
+      next.winnerId = winnerId;
+      next.status = 'FINISHED';
+      return next;
+    }
+    next.turnSubPhase = phase;
+    next.remainingPlays = remaining;
+    return next;
+  };
+
+  if (effectApplied && card.treatmentType === 'OVERTIME') {
+    const cap = prevPhase === 'OVERTIME' ? prevRemaining + 2 : 2;
+    const remaining = Math.min(cap, actor.hand.length);
+    return remaining > 0 ? keepOpen('OVERTIME', remaining) : closeTurn(next, actorId, log, ctx);
+  }
+
+  if (prevPhase === 'OVERTIME') {
+    const remaining = Math.min(prevRemaining - 1, actor.hand.length);
+    return remaining > 0 ? keepOpen('OVERTIME', remaining) : closeTurn(next, actorId, log, ctx);
+  }
+
+  if (effectApplied && card.treatmentType === 'SECOND_OPINION' && prevPhase !== 'POST_SECOND_OPINION') {
+    return actor.hand.length >= 1
+      ? keepOpen('POST_SECOND_OPINION', 1)
+      : closeTurn(next, actorId, log, ctx);
+  }
+
+  return closeTurn(next, actorId, log, ctx);
+}
+
+/** Pasos 3-6 de una jugada ya autorizada (sin ventana de reacción pendiente). */
+function executePlay(
+  state: GameState,
+  actorId: string,
+  card: Card,
+  target: PlayCardTarget,
+  ctx: EngineContext,
+  options: { protectedPlayerIds?: readonly string[] } = {},
+): GameState {
+  const next = applyPlayCard(state, actorId, card.id, target, options);
+  return concludePlay(next, actorId, card, true, playLog(actorId, card, target, ctx), ctx);
+}
+
+/** La carta atacante se descarta sin efecto (no hay objetivo válido tras el HAZMAT_SUIT). */
+function annulPlay(
+  state: GameState,
+  actorId: string,
+  card: Card,
+  target: PlayCardTarget,
+  ctx: EngineContext,
+): GameState {
+  const next = cloneState(state);
+  const actor = requirePlayer(next, actorId);
+  const idx = actor.hand.findIndex((c) => c.id === card.id);
+  if (idx >= 0) actor.hand.splice(idx, 1);
+  next.decks.discardPile.push(card);
+  return concludePlay(next, actorId, card, false, playLog(actorId, card, target, ctx), ctx);
+}
+
+/** Abre la ventana de reacción: la carta atacante sale temporalmente de la mano del atacante. */
+function openReaction(
+  state: GameState,
+  actorId: string,
+  card: Card,
+  target: PlayCardTarget,
+  defenderIds: string[],
+  ctx: EngineContext,
+): GameState {
+  const next = cloneState(state);
+  const actor = requirePlayer(next, actorId);
+  const idx = actor.hand.findIndex((c) => c.id === card.id);
+  if (idx >= 0) actor.hand.splice(idx, 1);
+
+  const now = ctx.now();
+  next.lastActivityTimestamp = now;
+  next.pendingReaction = {
+    attackerId: actorId,
+    defenderIds,
+    attackCard: card,
+    target,
+    expiresAt: now + (ctx.reactionTimeoutMs ?? HAZMAT_REACTION_TIMEOUT_MS),
+    isRedirected: false,
+    openedAt: now,
+    responses: {},
+  };
+  return next;
+}
+
 /**
  * Procesa una acción de juego completa. Pura: nunca muta `state`; si la acción es
  * inválida devuelve el error y el estado original queda intacto.
+ *
+ * Una jugada que afecta a rivales con `HAZMAT_SUIT` no se ejecuta: devuelve un estado con
+ * `pendingReaction` (el turno queda en pausa hasta `processReaction` / `expireReaction`).
  */
 export function processAction(
   state: GameState,
@@ -206,71 +391,199 @@ export function processAction(
   const validation = validateAction(state, action);
   if (!validation.ok) return { ok: false, error: validation.error };
 
-  const now = ctx.now();
   const actorId = action.playerId;
+  const timestamp = new Date(ctx.now()).toISOString();
 
-  // Paso 3: mutación y descarte.
-  let next: GameState;
-  let log: ActionLog;
+  // Paso 3-6 según la acción.
   if (action.actionType === 'DISCARD') {
-    next = applyDiscard(state, actorId, action.payload.cardIds);
-    log = {
-      actorId,
-      actionType: 'DISCARD',
-      timestamp: new Date(now).toISOString(),
+    const next = applyDiscard(state, actorId, action.payload.cardIds);
+    return {
+      ok: true,
+      state: closeTurn(next, actorId, { actorId, actionType: 'DISCARD', timestamp }, ctx),
     };
-  } else if (action.actionType === 'END_TURN') {
+  }
+
+  if (action.actionType === 'END_TURN') {
     // SPEC §7.5: cierra SECOND_OPINION / OVERTIME; luego roba hasta 3 y termina el turno.
-    next = cloneState(state);
-    log = {
-      actorId,
-      actionType: 'END_TURN',
-      timestamp: new Date(now).toISOString(),
-    };
-  } else {
-    const { cardId, target } = action.payload;
-    next = applyPlayCard(state, actorId, cardId, target);
-    const targets = collectTargets(target);
-    log = {
-      actorId,
-      actionType: 'PLAY_CARD',
-      cardPlayed: cardId,
-      ...(targets ? { targets } : {}),
-      timestamp: new Date(now).toISOString(),
+    return {
+      ok: true,
+      state: closeTurn(cloneState(state), actorId, { actorId, actionType: 'END_TURN', timestamp }, ctx),
     };
   }
 
-  // Paso 4: reposición de mano (con reciclaje de mazo).
-  next = refillHand(next, actorId, ctx.rng);
-  next.lastActivityTimestamp = now;
-  next.lastActionLog = log;
+  const { cardId, target } = action.payload;
+  const card = requirePlayer(state, actorId).hand.find((c) => c.id === cardId) as Card;
 
-  // Paso 5: victoria inmediata.
-  const winnerId = findWinner(next);
-  if (winnerId) {
-    next.winnerId = winnerId;
-    next.status = 'FINISHED';
-    return { ok: true, state: next };
+  // Regla de No Encadenamiento: una jugada redirigida se resuelve sin ventana de reacción.
+  if (state.turnSubPhase === 'MUST_REDIRECT') {
+    const base = cloneState(state);
+    leaveRedirect(base);
+    return { ok: true, state: executePlay(base, actorId, card, target, ctx) };
   }
 
-  // Paso 6: avance de turno (con salto por Guante de Látex).
-  return { ok: true, state: advanceTurn(next, ctx) };
+  const defenderIds = findHazmatDefenders(state, actorId, card, target);
+  if (defenderIds.length > 0) {
+    return { ok: true, state: openReaction(state, actorId, card, target, defenderIds, ctx) };
+  }
+  return { ok: true, state: executePlay(state, actorId, card, target, ctx) };
+}
+
+// ---------------------------------------------------------------------------
+// Sistema reactivo de HAZMAT_SUIT (SPEC §7.5.4)
+// ---------------------------------------------------------------------------
+
+/**
+ * Resuelve la ventana de reacción ya completa (todos respondieron o venció el plazo):
+ * - Cada defensor que usó el traje lo descarta SIN robar carta.
+ * - Sin bloqueos: se ejecuta la jugada original.
+ * - `LATEX_GLOVE`: los defensores que usaron el traje conservan el resto de su mano.
+ * - Jugada dirigida bloqueada: sin otro objetivo válido se anula; si lo hay, `MUST_REDIRECT`.
+ * El tiempo que duró la pausa se devuelve al turno.
+ */
+function resolvePendingReaction(state: GameState, ctx: EngineContext): GameState {
+  const pending = state.pendingReaction as PendingReaction;
+  const next = cloneState(state);
+  delete next.pendingReaction;
+  next.turnState.turnStartedAt += Math.max(0, ctx.now() - pending.openedAt);
+
+  const blockers: string[] = [];
+  for (const defenderId of pending.defenderIds) {
+    const response = pending.responses[defenderId];
+    if (!response?.useHazmat) continue;
+    const defender = findPlayer(next, defenderId);
+    const idx =
+      defender?.hand.findIndex(
+        (c) => isHazmat(c) && (response.cardId === undefined || c.id === response.cardId),
+      ) ?? -1;
+    if (!defender || idx < 0) continue;
+    const [suit] = defender.hand.splice(idx, 1) as [Card];
+    next.decks.discardPile.push(suit);
+    blockers.push(defenderId);
+  }
+
+  const { attackerId, attackCard, target } = pending;
+  requirePlayer(next, attackerId).hand.push(attackCard);
+
+  if (blockers.length === 0) return executePlay(next, attackerId, attackCard, target, ctx);
+  if (isLatexGlove(attackCard)) {
+    return executePlay(next, attackerId, attackCard, target, ctx, { protectedPlayerIds: blockers });
+  }
+
+  const candidates = enumerateRedirectTargets(next, attackerId, attackCard, blockers);
+  if (candidates.length === 0) return annulPlay(next, attackerId, attackCard, target, ctx);
+
+  if (next.turnSubPhase === 'OVERTIME' || next.turnSubPhase === 'POST_SECOND_OPINION') {
+    next.resumeSubPhase = next.turnSubPhase;
+  }
+  next.turnSubPhase = 'MUST_REDIRECT';
+  next.pendingRedirect = { card: attackCard, excludedPlayerIds: blockers, isRedirected: true };
+  next.lastActivityTimestamp = ctx.now();
+  return next;
+}
+
+/** Registra la decisión de un defensor; si fue el último pendiente, resuelve la ventana. */
+export function processReaction(
+  state: GameState,
+  playerId: string,
+  payload: { useHazmat: boolean; cardId?: string },
+  ctx: EngineContext = defaultContext,
+): ActionResult {
+  const pending = state.pendingReaction;
+  if (state.status !== 'IN_PROGRESS' || !pending) {
+    return engineError('NO_PENDING_REACTION', 'No hay ninguna reacción pendiente.');
+  }
+  const player = findPlayer(state, playerId);
+  if (!player || !pending.defenderIds.includes(playerId)) {
+    return engineError('NOT_A_DEFENDER', 'No puedes reaccionar a esta jugada.');
+  }
+  if (pending.responses[playerId]) {
+    return engineError('ALREADY_RESPONDED', 'Ya respondiste a esta jugada.');
+  }
+
+  let usedCardId: string | undefined;
+  if (payload.useHazmat) {
+    const suit = payload.cardId
+      ? player.hand.find((c) => c.id === payload.cardId)
+      : player.hand.find(isHazmat);
+    if (!suit || !isHazmat(suit)) {
+      return engineError('INVALID_REACTION', 'Debes indicar un Traje de Protección que tengas en la mano.');
+    }
+    usedCardId = suit.id;
+  }
+
+  const next = cloneState(state);
+  (next.pendingReaction as PendingReaction).responses[playerId] = {
+    useHazmat: payload.useHazmat,
+    ...(usedCardId ? { cardId: usedCardId } : {}),
+  };
+  const nextPending = next.pendingReaction as PendingReaction;
+  const everyoneResponded = nextPending.defenderIds.every((id) => nextPending.responses[id]);
+  return { ok: true, state: everyoneResponded ? resolvePendingReaction(next, ctx) : next };
+}
+
+/** Vence el plazo de 12 s: los defensores pendientes cuentan como `useHazmat: false`. */
+export function expireReaction(state: GameState, ctx: EngineContext = defaultContext): ActionResult {
+  if (state.status !== 'IN_PROGRESS' || !state.pendingReaction) {
+    return engineError('NO_PENDING_REACTION', 'No hay ninguna reacción pendiente.');
+  }
+  const next = cloneState(state);
+  const pending = next.pendingReaction as PendingReaction;
+  for (const id of pending.defenderIds) {
+    if (!pending.responses[id]) pending.responses[id] = { useHazmat: false };
+  }
+  return { ok: true, state: resolvePendingReaction(next, ctx) };
+}
+
+// ---------------------------------------------------------------------------
+// Temporizador de turno
+// ---------------------------------------------------------------------------
+
+/**
+ * `MUST_REDIRECT` expirado: elige el primer objetivo válido determinista (o descarta la carta
+ * si ya no hubiera) para destrabar la partida, y continúa el turno.
+ */
+function autoRedirect(state: GameState, ctx: EngineContext): GameState {
+  const actorId = state.turnState.currentPlayerId;
+  const redirect = state.pendingRedirect;
+  const base = cloneState(state);
+  leaveRedirect(base);
+
+  const card = requirePlayer(base, actorId).hand.find((c) => c.id === redirect?.card.id);
+  if (!redirect || !card) {
+    const log: ActionLog = { actorId, actionType: 'AUTO_PASS', timestamp: new Date(ctx.now()).toISOString() };
+    return closeTurn(base, actorId, log, ctx);
+  }
+  const [first] = enumerateRedirectTargets(base, actorId, card, redirect.excludedPlayerIds);
+  return first
+    ? executePlay(base, actorId, card, first, ctx)
+    : annulPlay(base, actorId, card, null, ctx);
 }
 
 /**
- * Auto-Pass por timeout (SPEC §6): descarta hand[0], roba hasta 3 y avanza el turno.
+ * Auto-Pass por timeout (SPEC §6) y `game:force_skip`:
+ * - `MUST_REDIRECT`: redirige automáticamente al primer objetivo válido (o descarta la carta).
+ * - `POST_SECOND_OPINION` / `OVERTIME`: cierra el turno reponiendo a 3 (equivale a `END_TURN`).
+ * - Turno normal: descarta hand[0], roba hasta 3 y avanza el turno.
  */
 export function autoPass(state: GameState, ctx: EngineContext = defaultContext): ActionResult {
   if (state.status !== 'IN_PROGRESS') {
-    return {
-      ok: false,
-      error: { code: 'GAME_NOT_IN_PROGRESS', message: 'La partida no está en curso.' },
-    };
+    return engineError('GAME_NOT_IN_PROGRESS', 'La partida no está en curso.');
+  }
+  if (state.pendingReaction) {
+    return engineError('REACTION_PENDING', 'Hay una reacción pendiente: espera su resolución.');
   }
   const actorId = state.turnState.currentPlayerId;
+  const now = ctx.now();
+  const timestamp = new Date(now).toISOString();
+
+  if (state.turnSubPhase === 'MUST_REDIRECT') return { ok: true, state: autoRedirect(state, ctx) };
+  if (state.turnSubPhase === 'POST_SECOND_OPINION' || state.turnSubPhase === 'OVERTIME') {
+    const log: ActionLog = { actorId, actionType: 'AUTO_PASS', timestamp };
+    return { ok: true, state: closeTurn(cloneState(state), actorId, log, ctx) };
+  }
+
   const actor = state.players.find((p) => p.playerId === actorId);
   const first = actor?.hand[0];
-  const now = ctx.now();
 
   let next = first ? applyDiscard(state, actorId, [first.id]) : cloneState(state);
   next = refillHand(next, actorId, ctx.rng);
@@ -279,7 +592,7 @@ export function autoPass(state: GameState, ctx: EngineContext = defaultContext):
     actorId,
     actionType: 'AUTO_PASS',
     ...(first ? { cardPlayed: first.id } : {}),
-    timestamp: new Date(now).toISOString(),
+    timestamp,
   };
   return { ok: true, state: advanceTurn(next, ctx) };
 }

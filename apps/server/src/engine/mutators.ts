@@ -204,15 +204,23 @@ export function playContagion(
   return next;
 }
 
-/** LATEX_GLOVE: las manos de todos los demás jugadores van al discardPile. */
-export function playLatexGlove(state: GameState, playerId: string, cardId: string): GameState {
+/**
+ * LATEX_GLOVE: las manos de todos los demás jugadores van al discardPile.
+ * `protectedPlayerIds` (defensores que usaron HAZMAT_SUIT, SPEC §7.5.4) conservan su mano.
+ */
+export function playLatexGlove(
+  state: GameState,
+  playerId: string,
+  cardId: string,
+  protectedPlayerIds: readonly string[] = [],
+): GameState {
   const next = cloneState(state);
   const actor = requirePlayer(next, playerId);
   const card = takeFromHand(actor, cardId);
 
   next.decks.discardPile.push(card);
   for (const p of next.players) {
-    if (p.playerId === playerId) continue;
+    if (p.playerId === playerId || protectedPlayerIds.includes(p.playerId)) continue;
     next.decks.discardPile.push(...p.hand);
     p.hand = [];
   }
@@ -268,12 +276,45 @@ export function playQuarantine(
   return next;
 }
 
+/**
+ * SECOND_OPINION (SPEC §7.5.2): la carta va a `discardPile` e intercambia las manos restantes
+ * del jugador activo y del rival objetivo. No roba cartas (eso lo decide el flujo del turno).
+ */
+export function playSecondOpinion(
+  state: GameState,
+  playerId: string,
+  cardId: string,
+  target: PlayCardTarget,
+): GameState {
+  if (!target || !isPlayerTarget(target)) badTarget('SECOND_OPINION');
+  const next = cloneState(state);
+  const actor = requirePlayer(next, playerId);
+  const card = takeFromHand(actor, cardId);
+  const other = requirePlayer(next, target.targetPlayerId);
+
+  const tmp = actor.hand;
+  actor.hand = other.hand;
+  other.hand = tmp;
+
+  next.decks.discardPile.push(card);
+  return next;
+}
+
+/** OVERTIME (SPEC §7.5.3): la carta va a `discardPile`; la sub-fase la activa el flujo del turno. */
+export function playOvertime(state: GameState, playerId: string, cardId: string): GameState {
+  const next = cloneState(state);
+  const actor = requirePlayer(next, playerId);
+  next.decks.discardPile.push(takeFromHand(actor, cardId));
+  return next;
+}
+
 /** Despacha PLAY_CARD según el tipo de carta (pasos 3 del pipeline, sin robo). */
 export function applyPlayCard(
   state: GameState,
   playerId: string,
   cardId: string,
   target: PlayCardTarget,
+  options: { protectedPlayerIds?: readonly string[] } = {},
 ): GameState {
   const card = requirePlayer(state, playerId).hand.find((c) => c.id === cardId);
   if (!card) throw new Error(`Invariant: card ${cardId} not in hand`);
@@ -294,11 +335,15 @@ export function applyPlayCard(
         case 'CONTAGION':
           return playContagion(state, playerId, cardId, target);
         case 'LATEX_GLOVE':
-          return playLatexGlove(state, playerId, cardId);
+          return playLatexGlove(state, playerId, cardId, options.protectedPlayerIds);
         case 'MEDICAL_ERROR':
           return playMedicalError(state, playerId, cardId, target);
         case 'QUARANTINE':
           return playQuarantine(state, playerId, cardId, target);
+        case 'SECOND_OPINION':
+          return playSecondOpinion(state, playerId, cardId, target);
+        case 'OVERTIME':
+          return playOvertime(state, playerId, cardId);
         default:
           throw new Error('Invariant: unknown treatment');
       }
