@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion';
-import { Biohazard, Syringe } from 'lucide-react';
+import { Biohazard, FlaskConical, Syringe } from 'lucide-react';
 import type { Card } from '@virus/shared';
-import { CARD_TYPE_META, COLOR_STYLES, TREATMENT_META } from './cardMeta';
+import { CARD_TYPE_META, COLOR_STYLES, TREATMENT_META, variantMetaOf } from './cardMeta';
 
 export type CardSize = 'xs' | 'sm' | 'md';
 
@@ -46,11 +46,12 @@ export function CardView({
   const style = COLOR_STYLES[card.color];
   const treatment = card.treatmentType ? TREATMENT_META[card.treatmentType] : null;
   const typeMeta = CARD_TYPE_META[card.type];
+  const variant = variantMetaOf(card);
 
   // Ícono central según el tipo de carta.
   let CenterIcon = style.Icon;
   if (card.type === 'VIRUS') CenterIcon = Biohazard;
-  else if (card.type === 'MEDICINE') CenterIcon = Syringe;
+  else if (card.type === 'MEDICINE') CenterIcon = card.variant === 'EXPERIMENTAL' ? FlaskConical : Syringe;
   else if (treatment) CenterIcon = treatment.Icon;
 
   const iconSize = size === 'md' ? 36 : size === 'sm' ? 26 : 18;
@@ -62,7 +63,13 @@ export function CardView({
       tabIndex={interactive ? 0 : undefined}
       aria-pressed={onClick ? selected : undefined}
       aria-disabled={onClick ? disabled : undefined}
-      title={treatment ? `${treatment.name}: ${treatment.description}` : card.name}
+      title={
+        treatment
+          ? `${treatment.name}: ${treatment.description}`
+          : variant
+            ? `${card.name} — ${variant.label}`
+            : card.name
+      }
       onClick={interactive ? onClick : undefined}
       onKeyDown={
         interactive
@@ -79,18 +86,28 @@ export function CardView({
       animate={{ y: selected ? -18 : 0, opacity: disabled && onClick ? 0.55 : 1 }}
       transition={{ type: 'spring', stiffness: 380, damping: 26 }}
       style={selected ? { boxShadow: `0 0 0 3px white, 0 10px 34px ${style.glow}` } : { boxShadow: `0 6px 18px -8px ${style.glow}` }}
-      className={`${base} ${style.face} ${interactive ? 'cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent]' : ''}`}
+      className={`${base} ${style.face} ${variant ? variant.ring : ''} ${interactive ? 'cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent]' : ''}`}
     >
       {size === 'xs' ? (
         <div className="flex h-full items-center justify-center">
           <CenterIcon className={style.text} size={iconSize} />
+          {variant && (
+            <variant.Icon
+              size={11}
+              className="absolute right-0.5 top-0.5 text-white drop-shadow-[0_0_4px_currentColor]"
+              aria-label={variant.short}
+            />
+          )}
         </div>
       ) : (
         <div className="flex h-full flex-col items-center justify-between p-1.5 text-center">
           <span
-            className={`rounded-full border px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${style.chip}`}
+            className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${
+              variant ? variant.badge : style.chip
+            }`}
           >
-            {typeMeta.label}
+            {variant && <variant.Icon size={9} />}
+            {variant && size === 'sm' ? variant.short : typeMeta.label}
           </span>
           <CenterIcon className={`${style.text} drop-shadow-[0_0_10px_currentColor]`} size={iconSize} />
           <div className="w-full">
@@ -102,7 +119,12 @@ export function CardView({
             {treatment && size === 'md' && (
               <p className="mt-0.5 text-[9px] leading-tight text-slate-200/80">{treatment.description}</p>
             )}
-            {!treatment && size === 'md' && (
+            {!treatment && size === 'md' && variant && (
+              <p className={`mt-0.5 text-[9px] font-semibold leading-tight ${style.text}`}>
+                {variant.label}
+              </p>
+            )}
+            {!treatment && size === 'md' && !variant && (
               <p className={`mt-0.5 text-[10px] font-semibold ${style.text}`}>{style.label}</p>
             )}
           </div>

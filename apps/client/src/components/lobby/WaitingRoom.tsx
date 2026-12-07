@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, Copy, Crown, LogOut, Play, Timer, UserRound, Users } from 'lucide-react';
+import { Check, Copy, Cpu, Crown, LogOut, Play, Timer, UserRound, Users } from 'lucide-react';
 import { useGameStore } from '../../store/useGameStore';
 
 const MIN_PLAYERS = 2;
@@ -81,6 +81,14 @@ export function WaitingRoom() {
           >
             <Timer size={13} /> {room.config.turnTimeoutSeconds}s por turno
           </span>
+          {room.config.expansions?.includes('VIRUS_2') && (
+            <span
+              id="expansion-virus2-badge"
+              className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/50 bg-cyan-400/10 px-3 py-1 text-xs font-semibold text-cyan-200 shadow-[0_0_16px_-4px_hsl(187_95%_62%/0.7)]"
+            >
+              <Cpu size={13} /> Virus! 2 Evolution (+33 cartas)
+            </span>
+          )}
         </div>
 
         <div className="mt-8 flex items-center justify-between">

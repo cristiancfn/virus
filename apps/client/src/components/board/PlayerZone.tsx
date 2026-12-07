@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, Crown, Trash2, X } from 'lucide-react';
+import { Check, Crown, Flag, Hourglass, Stethoscope, Trash2, X } from 'lucide-react';
 import type { Card, ClientGameStateDTO, OrganSlot } from '@virus/shared';
 import { CardView } from './CardView';
 import { OrganSlotView } from './OrganSlotView';
@@ -15,6 +15,7 @@ interface PlayerZoneProps {
   onHandCardClick: (card: Card) => void;
   onToggleDiscardMode: () => void;
   onConfirmDiscard: () => void;
+  onEndTurn: () => void;
   getSlotHighlight: (ownerId: string, slot: OrganSlot) => SlotHighlight;
   onSlotClick: (ownerId: string, slot: OrganSlot) => void;
 }
@@ -25,13 +26,21 @@ export function PlayerZone({
   onHandCardClick,
   onToggleDiscardMode,
   onConfirmDiscard,
+  onEndTurn,
   getSlotHighlight,
   onSlotClick,
 }: PlayerZoneProps) {
   const { me, turnState } = game;
   const isMyTurn = turnState.isMyTurn;
-  // Las cartas solo se bloquean si NO es mi turno o la partida no está en curso.
-  const canAct = isMyTurn && game.status === 'IN_PROGRESS';
+  // Las cartas solo se bloquean si NO es mi turno, la partida no está en curso o hay una reacción pendiente.
+  const canAct = isMyTurn && game.status === 'IN_PROGRESS' && !game.pendingReaction;
+  const subPhase = game.turnSubPhase;
+  const mustRedirect = canAct && subPhase === 'MUST_REDIRECT';
+  // DISCARD y "Terminar Turno" dependen de la sub-fase (SPEC §7.5.5).
+  const discardAllowed = !subPhase;
+  const canEndTurn = canAct && (subPhase === 'POST_SECOND_OPINION' || subPhase === 'OVERTIME');
+  const remainingPlays = game.remainingPlays ?? 0;
+  const handLocked = !canAct || mustRedirect;
   const healthy = countWinningOrgans(me.body);
   const discarding = interaction.kind === 'DISCARD';
   const selectedIds = discarding ? interaction.selected : [];
@@ -100,25 +109,64 @@ export function PlayerZone({
                 <Check size={16} /> Confirmar Descarte ({selectedIds.length})
               </motion.button>
             )}
-            <button
-              id="discard-mode-button"
-              type="button"
-              className="btn btn-ghost touch-manipulation !px-4 !py-2 text-sm [-webkit-tap-highlight-color:transparent]"
-              disabled={!canAct || me.hand.length === 0}
-              onClick={onToggleDiscardMode}
-            >
-              {discarding ? (
-                <>
-                  <X size={16} /> Cancelar descarte
-                </>
-              ) : (
-                <>
-                  <Trash2 size={16} /> Modo Descarte
-                </>
-              )}
-            </button>
+            {discardAllowed && (
+              <button
+                id="discard-mode-button"
+                type="button"
+                className="btn btn-ghost touch-manipulation !px-4 !py-2 text-sm [-webkit-tap-highlight-color:transparent]"
+                disabled={!canAct || me.hand.length === 0}
+                onClick={onToggleDiscardMode}
+              >
+                {discarding ? (
+                  <>
+                    <X size={16} /> Cancelar descarte
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={16} /> Modo Descarte
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
+
+        {canEndTurn && (
+          <motion.div
+            id="sub-phase-banner"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300/50 bg-amber-300/10 p-3"
+          >
+            {subPhase === 'OVERTIME' ? (
+              <Hourglass size={20} className="shrink-0 text-amber-300" />
+            ) : (
+              <Stethoscope size={20} className="shrink-0 text-amber-300" />
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-amber-100">
+                {subPhase === 'OVERTIME' ? 'Horas Extra' : 'Segunda Opinión'}
+                {' · '}
+                <span id="remaining-plays">
+                  {remainingPlays} {remainingPlays === 1 ? 'jugada extra' : 'jugadas extra'}
+                </span>
+              </p>
+              <p className="text-xs text-amber-100/80">
+                {subPhase === 'OVERTIME'
+                  ? 'Juega más cartas sin robar o termina el turno cuando quieras. No se puede descartar.'
+                  : 'Puedes jugar 1 carta de las recibidas o terminar el turno. No se puede descartar.'}
+              </p>
+            </div>
+            <button
+              id="end-turn-button"
+              type="button"
+              className="btn btn-primary touch-manipulation !px-5 !py-2.5 text-sm font-bold shadow-[0_0_28px_-4px_hsl(152_90%_58%/0.9)]"
+              onClick={onEndTurn}
+            >
+              <Flag size={16} /> Terminar Turno
+            </button>
+          </motion.div>
+        )}
 
         {discarding && (
           <p className="text-xs text-amber-200/90">
@@ -141,7 +189,8 @@ export function PlayerZone({
                 <CardView
                   card={card}
                   size="md"
-                  disabled={!canAct}
+                  // El Traje de Protección sigue siendo tocable para mostrar el aviso de "solo reacción".
+                  disabled={handLocked && card.treatmentType !== 'HAZMAT_SUIT'}
                   selected={selectedIds.includes(card.id) || playingCardId === card.id}
                   onClick={() => onHandCardClick(card)}
                 />

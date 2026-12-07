@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   ClientGameStateDTO,
+  ExpansionId,
   GameActionErrorPayload,
   GameOverPayload,
   PlayCardTarget,
@@ -28,7 +29,7 @@ interface GameStore {
 
   init: () => void;
   /** `turnTimeoutSeconds`: entero 15–120 elegido por el Host (SPEC §5.1). */
-  createRoom: (nickname: string, turnTimeoutSeconds: number) => void;
+  createRoom: (nickname: string, turnTimeoutSeconds: number, expansions: ExpansionId[]) => void;
   joinRoom: (roomId: string, nickname: string) => void;
   startGame: () => void;
   requestRematch: () => void;
@@ -36,6 +37,10 @@ interface GameStore {
   playCard: (cardId: string, target: PlayCardTarget) => void;
   /** Emite `game:action` DISCARD con 1 a 3 cartas de la mano. */
   discardCards: (cardIds: string[]) => void;
+  /** Emite `game:action` END_TURN: cierra OVERTIME / POST_SECOND_OPINION (SPEC §7.5). */
+  endTurn: () => void;
+  /** Emite `game:reaction`: responde a la ventana de HAZMAT_SUIT (SPEC §7.5.4). */
+  respondReaction: (useHazmat: boolean, cardId?: string) => void;
   /** Solo Host: emite `game:force_skip` para saltar el turno de un jugador desconectado (SPEC §6). */
   forceSkipTurn: () => void;
   leaveRoom: () => void;
@@ -151,9 +156,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     socket.connect();
   },
 
-  createRoom: (nickname, turnTimeoutSeconds) => {
+  createRoom: (nickname, turnTimeoutSeconds, expansions) => {
     pendingNickname = nickname;
-    socket.emit('room:create', { nickname, turnTimeoutSeconds });
+    socket.emit('room:create', { nickname, turnTimeoutSeconds, expansions });
   },
 
   joinRoom: (roomId, nickname) => {
@@ -191,6 +196,21 @@ export const useGameStore = create<GameStore>((set, get) => ({
       actionType: 'DISCARD',
       payload: { cardIds },
     });
+  },
+
+  endTurn: () => {
+    const game = get().game;
+    if (!game) return;
+    socket.emit('game:action', {
+      roomId: game.roomId,
+      playerId: game.me.playerId,
+      actionType: 'END_TURN',
+    });
+  },
+
+  respondReaction: (useHazmat, cardId) => {
+    const roomId = get().game?.roomId ?? get().room?.roomId;
+    if (roomId) socket.emit('game:reaction', { roomId, useHazmat, cardId });
   },
 
   forceSkipTurn: () => {

@@ -1,5 +1,5 @@
 import type { Card, ClientGameStateDTO, OrganSlot } from '@virus/shared';
-import { getSlotVirus, isColorCompatible } from './cardMeta';
+import { getSlotVirus, isBionicSlot, isColorCompatible, isEvolvedInfected } from './cardMeta';
 import type { SlotHighlight } from './OrganSlotView';
 
 /**
@@ -8,28 +8,81 @@ import type { SlotHighlight } from './OrganSlotView';
  * valida y resuelve (AGENTS.md §3.1).
  */
 
+
 export interface ContagionTransfer {
   fromSlotId: string;
   toPlayerId: string;
   toSlotId: string;
 }
 
+/** Jugadores que NO pueden ser objetivo (redirección tras HAZMAT_SUIT, SPEC §7.5.4). */
+interface Excludable {
+  excludedPlayerIds?: readonly string[];
+}
+
 export type Interaction =
   | { kind: 'IDLE' }
   | { kind: 'DISCARD'; selected: string[] }
-  /** VIRUS, MEDICINE u ORGAN_THIEF: elegir un OrganSlot. */
-  | { kind: 'TARGET_SLOT'; card: Card }
-  /** MEDICAL_ERROR: elegir un rival. */
-  | { kind: 'TARGET_PLAYER'; card: Card }
-  | { kind: 'TRANSPLANT'; card: Card; first: { playerId: string; slotId: string } | null }
-  | {
+  /** VIRUS, MEDICINE, ORGAN_THIEF o QUARANTINE: elegir un OrganSlot. */
+  | ({ kind: 'TARGET_SLOT'; card: Card } & Excludable)
+  /** MEDICAL_ERROR o SECOND_OPINION: elegir un rival. */
+  | ({ kind: 'TARGET_PLAYER'; card: Card } & Excludable)
+  | ({
+      kind: 'TRANSPLANT';
+      card: Card;
+      first: { playerId: string; slotId: string } | null;
+    } & Excludable)
+  | ({
       kind: 'CONTAGION';
       card: Card;
       transfers: ContagionTransfer[];
       pendingFromSlotId: string | null;
-    };
+    } & Excludable);
 
 export const IDLE: Interaction = { kind: 'IDLE' };
+
+/** Aviso mostrado al tocar un HAZMAT_SUIT fuera del modo descarte (SPEC §7.5.4). */
+export const HAZMAT_OWN_TURN_NOTICE =
+  'El Traje de Protección solo se usa como reacción cuando te atacan';
+
+/** Resultado de tocar una carta de la mano durante el turno propio. */
+export type CardStart =
+  | { kind: 'PLAY_DIRECT' }
+  | { kind: 'HAZMAT_BLOCKED' }
+  | { kind: 'INTERACTION'; interaction: Interaction };
+
+/**
+ * Decide cómo se juega una carta: directo (`target: null`), con selección de objetivos o bloqueada.
+ * `excludedPlayerIds` se usa en redirecciones obligatorias.
+ */
+export function startInteractionFor(
+  card: Card,
+  excludedPlayerIds?: readonly string[],
+): CardStart {
+  const ex = excludedPlayerIds ? { excludedPlayerIds } : {};
+  const t = card.treatmentType;
+
+  if (t === 'HAZMAT_SUIT') return { kind: 'HAZMAT_BLOCKED' };
+  if (card.type === 'ORGAN' || t === 'LATEX_GLOVE' || t === 'OVERTIME') {
+    return { kind: 'PLAY_DIRECT' };
+  }
+  if (card.type === 'VIRUS' || card.type === 'MEDICINE' || t === 'ORGAN_THIEF' || t === 'QUARANTINE') {
+    return { kind: 'INTERACTION', interaction: { kind: 'TARGET_SLOT', card, ...ex } };
+  }
+  if (t === 'MEDICAL_ERROR' || t === 'SECOND_OPINION') {
+    return { kind: 'INTERACTION', interaction: { kind: 'TARGET_PLAYER', card, ...ex } };
+  }
+  if (t === 'TRANSPLANT') {
+    return { kind: 'INTERACTION', interaction: { kind: 'TRANSPLANT', card, first: null, ...ex } };
+  }
+  if (t === 'CONTAGION') {
+    return {
+      kind: 'INTERACTION',
+      interaction: { kind: 'CONTAGION', card, transfers: [], pendingFromSlotId: null, ...ex },
+    };
+  }
+  return { kind: 'PLAY_DIRECT' };
+}
 
 export function bodyOf(game: ClientGameStateDTO, playerId: string): OrganSlot[] {
   if (game.me.playerId === playerId) return game.me.body;
@@ -38,6 +91,11 @@ export function bodyOf(game: ClientGameStateDTO, playerId: string): OrganSlot[] 
 
 function hasColor(body: OrganSlot[], color: Card['color'], exceptSlotId?: string): boolean {
   return body.some((s) => s.slotId !== exceptSlotId && s.organCard.color === color);
+}
+
+/** Jugador excluido por una redirección (no puede ser objetivo ni estar involucrado). */
+export function isExcludedPlayer(interaction: Interaction, playerId: string): boolean {
+  return 'excludedPlayerIds' in interaction && Boolean(interaction.excludedPlayerIds?.includes(playerId));
 }
 
 /** Resaltado de un OrganSlot según la interacción activa. */
@@ -49,17 +107,31 @@ export function computeSlotHighlight(
 ): SlotHighlight {
   const isMine = ownerId === game.me.playerId;
   const immunized = slot.status === 'IMMUNIZED';
+  const bionic = isBionicSlot(slot);
+
+  if (interaction.kind !== 'IDLE' && interaction.kind !== 'DISCARD' && isExcludedPlayer(interaction, ownerId)) {
+    return 'dim';
+  }
 
   switch (interaction.kind) {
     case 'TARGET_SLOT': {
       const { card } = interaction;
+
+      // QUARANTINE (SPEC §7.5.1): cualquier órgano INFECTADO, propio o rival.
+      if (card.treatmentType === 'QUARANTINE') {
+        return slot.status === 'INFECTED' ? 'valid' : 'dim';
+      }
       if (immunized) return 'dim';
+      // BIONIC (SPEC §7.4.1): nunca es objetivo de VIRUS ni MEDICINE; sí de ORGAN_THIEF.
+      if (bionic && (card.type === 'VIRUS' || card.type === 'MEDICINE')) return 'dim';
+
       if (card.type === 'MEDICINE') {
+        if (!isMine) return 'dim';
+        // SPEC §7.4.2: un órgano con virus EVOLVED solo admite medicinas EXPERIMENTAL.
+        if (isEvolvedInfected(slot) && card.variant !== 'EXPERIMENTAL') return 'dim';
         // SPEC §4.1.3: un virus multicolor sobre mi órgano lo cura cualquier medicina.
-        if (isMine && slot.status === 'INFECTED' && slot.modifiers[0]?.color === 'MULTICOLOR') {
-          return 'valid';
-        }
-        return isMine && isColorCompatible(card.color, slot.organCard.color) ? 'valid' : 'dim';
+        if (slot.status === 'INFECTED' && slot.modifiers[0]?.color === 'MULTICOLOR') return 'valid';
+        return isColorCompatible(card.color, slot.organCard.color) ? 'valid' : 'dim';
       }
       if (card.type === 'VIRUS') {
         // SPEC §4.1.2: una vacuna multicolor es vulnerable a cualquier virus (propio o rival).
@@ -99,7 +171,7 @@ export function computeSlotHighlight(
       const fromSlot = game.me.body.find((s) => s.slotId === interaction.pendingFromSlotId);
       const virus = fromSlot ? getSlotVirus(fromSlot) : undefined;
       if (!virus) return 'dim';
-      if (usedTo.has(slot.slotId)) return 'dim';
+      if (usedTo.has(slot.slotId) || bionic) return 'dim';
       return slot.status === 'HEALTHY' && isColorCompatible(virus.color, slot.organCard.color)
         ? 'valid'
         : 'dim';
@@ -115,12 +187,23 @@ export function promptFor(interaction: Interaction): string | null {
   switch (interaction.kind) {
     case 'TARGET_SLOT': {
       const { card } = interaction;
-      if (card.type === 'MEDICINE') return 'Elige uno de TUS órganos para aplicar la medicina.';
-      if (card.type === 'VIRUS') return 'Elige un órgano compatible (no inmunizado) para infectarlo.';
+      if (card.treatmentType === 'QUARANTINE') {
+        return 'Elige cualquier órgano INFECTADO (tuyo o rival): su virus saldrá del juego.';
+      }
+      if (card.type === 'MEDICINE') {
+        return card.variant === 'EXPERIMENTAL'
+          ? 'Elige uno de TUS órganos: curará la infección o lo inmunizará al instante.'
+          : 'Elige uno de TUS órganos para aplicar la medicina (los órganos con virus evolucionado exigen medicina experimental).';
+      }
+      if (card.type === 'VIRUS') {
+        return 'Elige un órgano compatible (no inmunizado ni biónico) para infectarlo.';
+      }
       return 'Elige el órgano de un rival que quieres robar.';
     }
     case 'TARGET_PLAYER':
-      return 'Elige al rival con quien intercambiarás tu cuerpo completo.';
+      return interaction.card.treatmentType === 'SECOND_OPINION'
+        ? 'Elige al rival con quien intercambiarás tu mano.'
+        : 'Elige al rival con quien intercambiarás tu cuerpo completo.';
     case 'TRANSPLANT':
       return interaction.first
         ? 'Paso 2/2: elige el segundo órgano (de otro jugador distinto).'

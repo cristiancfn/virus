@@ -1,18 +1,27 @@
-import { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Info, Loader2 } from 'lucide-react';
 import type { Card, ClientGameStateDTO, OrganSlot } from '@virus/shared';
 import { useGameStore } from '../../store/useGameStore';
 import { ActionFeed } from './ActionFeed';
 import { ActionPrompt } from './ActionPrompt';
+import { HazmatReactionModal } from './HazmatReactionModal';
 import { OpponentPanel } from './OpponentPanel';
 import { PlayerZone } from './PlayerZone';
 import { TopBar } from './TopBar';
 import { VictoryModal } from './VictoryModal';
 import { nicknameOf } from './cardMeta';
-import { IDLE, computeSlotHighlight } from './interaction';
+import {
+  HAZMAT_OWN_TURN_NOTICE,
+  IDLE,
+  computeSlotHighlight,
+  isExcludedPlayer,
+  startInteractionFor,
+} from './interaction';
 import type { Interaction } from './interaction';
 
 const MAX_DISCARD = 3;
+const NOTICE_DURATION_MS = 3200;
 
 function BoardInner({ game }: { game: ClientGameStateDTO }) {
   const gameOver = useGameStore((s) => s.gameOver);
@@ -20,11 +29,28 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
   const requestRematch = useGameStore((s) => s.requestRematch);
   const playCard = useGameStore((s) => s.playCard);
   const discardCards = useGameStore((s) => s.discardCards);
+  const endTurn = useGameStore((s) => s.endTurn);
+  const respondReaction = useGameStore((s) => s.respondReaction);
 
   const [interaction, setInteraction] = useState<Interaction>(IDLE);
+  const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
+  const noticeTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+
+  const showNotice = (text: string) => {
+    window.clearTimeout(noticeTimer.current);
+    setNotice({ id: Date.now(), text });
+    noticeTimer.current = window.setTimeout(() => setNotice(null), NOTICE_DURATION_MS);
+  };
 
   const finished = game.status === 'FINISHED' || game.winnerId !== null;
-  const canAct = game.turnState.isMyTurn && game.status === 'IN_PROGRESS';
+  // Con una ventana de reacción abierta el turno está en pausa: el atacante no puede actuar (SPEC §7.5.4).
+  const canAct = game.turnState.isMyTurn && game.status === 'IN_PROGRESS' && !game.pendingReaction;
+  const subPhase = game.turnSubPhase;
+  const redirect = canAct && subPhase === 'MUST_REDIRECT' ? (game.pendingRedirect ?? null) : null;
+  // DISCARD está prohibido en POST_SECOND_OPINION, OVERTIME y MUST_REDIRECT (SPEC §7.5.5).
+  const discardAllowed = !subPhase;
 
   // El estado del servidor manda: si cambia el turno o la carta ya no está en mano, se limpia la selección.
   useEffect(() => {
@@ -33,12 +59,13 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
       if (!canAct) return IDLE;
       if ('card' in prev && !game.me.hand.some((c) => c.id === prev.card.id)) return IDLE;
       if (prev.kind === 'DISCARD') {
+        if (!discardAllowed) return IDLE;
         const selected = prev.selected.filter((id) => game.me.hand.some((c) => c.id === id));
         return selected.length === prev.selected.length ? prev : { kind: 'DISCARD', selected };
       }
       return prev;
     });
-  }, [game, canAct]);
+  }, [game, canAct, discardAllowed]);
 
   // Reset estricto: cualquier cambio de turno/jugador activo/propiedad del turno limpia selección, modo descarte
   // y asistentes de trasplante/contagio, para que el turno propio siempre arranque desbloqueado.
@@ -47,11 +74,30 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
     setInteraction(IDLE);
   }, [turnNumber, currentPlayerId, isMyTurn]);
 
+  // Redirección obligatoria: entra solo en modo de selección de objetivo para `pendingRedirect.card`,
+  // excluyendo a quienes usaron el Traje de Protección (SPEC §7.5.5).
+  const redirectCard = redirect?.card ?? null;
+  const redirectExcluded = redirect?.excludedPlayerIds;
+  const interactionKind = interaction.kind;
+  useEffect(() => {
+    if (!redirectCard) return;
+    setInteraction((prev) => {
+      if ('card' in prev && prev.card.id === redirectCard.id) return prev;
+      const start = startInteractionFor(redirectCard, redirectExcluded);
+      return start.kind === 'INTERACTION' ? start.interaction : prev;
+    });
+  }, [redirectCard, redirectExcluded, interactionKind]);
+
   const reset = () => setInteraction(IDLE);
 
   // ---------- Mano ----------
   const handleHandCard = (card: Card) => {
-    if (!canAct) return;
+    // HAZMAT_SUIT: solo reacción; en el turno propio únicamente puede descartarse.
+    if (card.treatmentType === 'HAZMAT_SUIT' && interaction.kind !== 'DISCARD') {
+      showNotice(HAZMAT_OWN_TURN_NOTICE);
+      return;
+    }
+    if (!canAct || redirect) return;
 
     if (interaction.kind === 'DISCARD') {
       const already = interaction.selected.includes(card.id);
@@ -71,35 +117,23 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
       return;
     }
 
-    if (card.type === 'ORGAN' || card.treatmentType === 'LATEX_GLOVE') {
+    const start = startInteractionFor(card);
+    if (start.kind === 'PLAY_DIRECT') {
       playCard(card.id, null);
       reset();
-      return;
-    }
-    if (card.type === 'VIRUS' || card.type === 'MEDICINE' || card.treatmentType === 'ORGAN_THIEF') {
-      setInteraction({ kind: 'TARGET_SLOT', card });
-      return;
-    }
-    if (card.treatmentType === 'MEDICAL_ERROR') {
-      setInteraction({ kind: 'TARGET_PLAYER', card });
-      return;
-    }
-    if (card.treatmentType === 'TRANSPLANT') {
-      setInteraction({ kind: 'TRANSPLANT', card, first: null });
-      return;
-    }
-    if (card.treatmentType === 'CONTAGION') {
-      setInteraction({ kind: 'CONTAGION', card, transfers: [], pendingFromSlotId: null });
+    } else if (start.kind === 'INTERACTION') {
+      setInteraction(start.interaction);
     }
   };
 
   // ---------- Descarte ----------
   const toggleDiscardMode = () => {
+    if (!discardAllowed) return;
     setInteraction((prev) => (prev.kind === 'DISCARD' ? IDLE : { kind: 'DISCARD', selected: [] }));
   };
 
   const confirmDiscard = () => {
-    if (interaction.kind !== 'DISCARD' || interaction.selected.length === 0) return;
+    if (!discardAllowed || interaction.kind !== 'DISCARD' || interaction.selected.length === 0) return;
     discardCards(interaction.selected);
     reset();
   };
@@ -166,9 +200,10 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
     }
   };
 
-  // ---------- Rivales (Error Médico) ----------
+  // ---------- Rivales (Error Médico / Segunda Opinión) ----------
   const handleSelectPlayer = (playerId: string) => {
     if (!canAct || interaction.kind !== 'TARGET_PLAYER') return;
+    if (isExcludedPlayer(interaction, playerId)) return;
     playCard(interaction.card.id, { targetPlayerId: playerId });
     reset();
   };
@@ -216,7 +251,11 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
               key={opponent.playerId}
               opponent={opponent}
               isCurrentTurn={game.turnState.currentPlayerId === opponent.playerId}
-              targetable={canAct && interaction.kind === 'TARGET_PLAYER'}
+              targetable={
+                canAct &&
+                interaction.kind === 'TARGET_PLAYER' &&
+                !isExcludedPlayer(interaction, opponent.playerId)
+              }
               onSelectPlayer={() => handleSelectPlayer(opponent.playerId)}
               getSlotHighlight={getSlotHighlight}
               onSlotClick={handleSlotClick}
@@ -227,6 +266,7 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
         <ActionPrompt
           interaction={interaction}
           game={game}
+          isRedirect={Boolean(redirect)}
           onCancel={reset}
           onConfirmContagion={confirmContagion}
           onRemoveTransfer={removeTransfer}
@@ -238,10 +278,29 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
           onHandCardClick={handleHandCard}
           onToggleDiscardMode={toggleDiscardMode}
           onConfirmDiscard={confirmDiscard}
+          onEndTurn={endTurn}
           getSlotHighlight={getSlotHighlight}
           onSlotClick={handleSlotClick}
         />
       </div>
+
+      <HazmatReactionModal game={game} onRespond={(useHazmat) => respondReaction(useHazmat)} />
+
+      <AnimatePresence>
+        {notice && (
+          <motion.div
+            key={notice.id}
+            id="game-notice"
+            role="status"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className="pointer-events-none fixed inset-x-0 bottom-6 z-[60] mx-auto flex w-fit max-w-[90vw] items-center gap-2 rounded-2xl border border-amber-300/40 bg-ink-900/95 px-4 py-2.5 text-sm text-amber-100 shadow-xl backdrop-blur"
+          >
+            <Info size={16} className="shrink-0 text-amber-300" /> {notice.text}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <VictoryModal
         open={finished}

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Bug, Check, Crosshair, X } from 'lucide-react';
+import { ArrowRight, Bug, Check, Crosshair, ShieldAlert, X } from 'lucide-react';
 import type { ClientGameStateDTO } from '@virus/shared';
 import type { Interaction } from './interaction';
 import { bodyOf, promptFor } from './interaction';
@@ -8,6 +8,8 @@ import { nicknameOf } from './cardMeta';
 interface ActionPromptProps {
   interaction: Interaction;
   game: ClientGameStateDTO;
+  /** true durante `MUST_REDIRECT` en mi turno: la selección es obligatoria y no se puede cancelar. */
+  isRedirect?: boolean;
   onCancel: () => void;
   onConfirmContagion: () => void;
   onRemoveTransfer: (index: number) => void;
@@ -17,40 +19,60 @@ interface ActionPromptProps {
 export function ActionPrompt({
   interaction,
   game,
+  isRedirect = false,
   onCancel,
   onConfirmContagion,
   onRemoveTransfer,
 }: ActionPromptProps) {
   const text = promptFor(interaction);
-  const card = 'card' in interaction ? interaction.card : null;
+  const redirectCard = isRedirect ? (game.pendingRedirect?.card ?? null) : null;
+  const card = 'card' in interaction ? interaction.card : redirectCard;
 
   return (
     <AnimatePresence>
-      {text && card && (
+      {(redirectCard || (text && card)) && card && (
         <motion.div
           key="prompt"
           id="action-prompt"
           initial={{ opacity: 0, y: 16, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 16, scale: 0.97 }}
-          className="mx-auto w-full max-w-3xl rounded-2xl border border-virus-400/40 bg-ink-900/90 p-4 shadow-[0_0_40px_-8px_hsl(152_90%_58%/0.6)] backdrop-blur"
+          className={`mx-auto w-full max-w-3xl rounded-2xl border bg-ink-900/90 p-4 backdrop-blur ${
+            isRedirect
+              ? 'border-amber-300/60 shadow-[0_0_40px_-8px_hsl(45_100%_60%/0.6)]'
+              : 'border-virus-400/40 shadow-[0_0_40px_-8px_hsl(152_90%_58%/0.6)]'
+          }`}
         >
+          {redirectCard && (
+            <div
+              id="redirect-banner"
+              role="alert"
+              className="mb-3 flex items-center gap-2 rounded-xl border border-amber-300/50 bg-amber-300/10 px-3 py-2 text-sm font-semibold text-amber-100"
+            >
+              <ShieldAlert size={18} className="shrink-0 text-amber-300" />
+              ¡Traje de Protección activado! Elige un nuevo objetivo válido para {redirectCard.name}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <Crosshair size={18} className="text-virus-400" />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold uppercase tracking-widest text-virus-400">
                 Jugando: {card.name}
               </p>
-              <p className="text-sm text-slate-100">{text}</p>
+              <p className="text-sm text-slate-100">
+                {text ?? 'Elige un objetivo válido.'}
+              </p>
             </div>
-            <button
-              id="cancel-selection-button"
-              type="button"
-              className="btn btn-ghost !px-3 !py-2 text-sm"
-              onClick={onCancel}
-            >
-              <X size={16} /> Cancelar selección
-            </button>
+            {!isRedirect && (
+              <button
+                id="cancel-selection-button"
+                type="button"
+                className="btn btn-ghost !px-3 !py-2 text-sm"
+                onClick={onCancel}
+              >
+                <X size={16} /> Cancelar selección
+              </button>
+            )}
           </div>
 
           {interaction.kind === 'CONTAGION' && (

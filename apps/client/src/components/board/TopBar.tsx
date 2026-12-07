@@ -1,10 +1,69 @@
 import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import { Biohazard, Clock, Layers, LogOut, SkipForward, Trash2, WifiOff } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Biohazard, Clock, Layers, Loader2, LogOut, Siren, SkipForward, Trash2, WifiOff } from 'lucide-react';
 import type { ClientGameStateDTO } from '@virus/shared';
 import { CardView } from './CardView';
 import { nicknameOf } from './cardMeta';
 import { useGameStore } from '../../store/useGameStore';
+
+/** Zona de cuarentena (SPEC §7.2): contador público; al pasar el cursor o tocar muestra los virus retirados. */
+function QuarantineCounter({ game }: { game: ClientGameStateDTO }) {
+  const [open, setOpen] = useState(false);
+  const pile = game.decks.quarantinePile;
+  const visible = pile.length > 0 || game.config?.expansions?.includes('VIRUS_2');
+  if (!visible) return null;
+
+  return (
+    <div
+      className="relative"
+      onPointerEnter={(e) => e.pointerType === 'mouse' && setOpen(true)}
+      onPointerLeave={(e) => e.pointerType === 'mouse' && setOpen(false)}
+    >
+      <button
+        id="quarantine-counter"
+        type="button"
+        aria-expanded={open}
+        aria-label={`Cuarentena: ${pile.length} virus retirados del juego`}
+        onClick={() => setOpen((o) => !o)}
+        onBlur={() => setOpen(false)}
+        className="flex items-center gap-2 rounded-xl border border-lime-300/30 bg-lime-300/5 px-2.5 py-1 text-left transition hover:bg-lime-300/10"
+      >
+        <Siren size={18} className="text-lime-300" />
+        <span className="leading-tight">
+          <span className="block text-[10px] uppercase tracking-widest text-slate-400">Cuarentena</span>
+          <span id="quarantine-count" className="font-bold text-white">
+            {pile.length}
+          </span>
+        </span>
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            id="quarantine-popover"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            className="absolute right-0 top-full z-40 mt-2 w-64 rounded-2xl border border-lime-300/30 bg-ink-900/95 p-3 shadow-xl backdrop-blur"
+          >
+            <p className="mb-2 text-xs font-semibold text-lime-200">Virus fuera del juego</p>
+            {pile.length === 0 ? (
+              <p className="text-xs italic text-slate-400">Aún no hay virus en cuarentena.</p>
+            ) : (
+              <ul className="flex flex-wrap gap-1.5">
+                {pile.map((card) => (
+                  <li key={card.id} className="flex w-14 flex-col items-center gap-0.5 text-center">
+                    <CardView card={card} size="sm" />
+                    <span className="text-[9px] leading-tight text-slate-300">{card.name}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
 
 /** Duración de turno por defecto (SPEC §6); se usa solo si el servidor no envía `config`. */
 const DEFAULT_TURN_SECONDS = 45;
@@ -138,6 +197,7 @@ export function TopBar({ game, onLeave }: TopBarProps) {
             <div className="h-14 w-10 rounded-lg border border-dashed border-white/15" />
           )}
         </div>
+        <QuarantineCounter game={game} />
         <button
           id="leave-game-button"
           type="button"
@@ -147,6 +207,17 @@ export function TopBar({ game, onLeave }: TopBarProps) {
           <LogOut size={16} /> Salir
         </button>
       </div>
+
+      {game.pendingReaction && !game.pendingReaction.canReact && (
+        <div
+          id="reaction-waiting-notice"
+          role="status"
+          className="flex basis-full items-center gap-2 rounded-xl border border-amber-300/40 bg-amber-300/10 px-3 py-1.5 text-sm font-medium text-amber-100"
+        >
+          <Loader2 size={15} className="animate-spin" />
+          Esperando posible respuesta con Traje de Protección...
+        </div>
+      )}
     </header>
   );
 }

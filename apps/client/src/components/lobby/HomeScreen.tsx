@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { motion } from 'framer-motion';
-import { DoorOpen, LogIn, Plus, ShieldPlus, Timer, Wifi, WifiOff } from 'lucide-react';
+import { Cpu, DoorOpen, Layers, LogIn, Plus, ShieldPlus, Timer, Wifi, WifiOff } from 'lucide-react';
 import { useGameStore } from '../../store/useGameStore';
 import type { ConnectionStatus } from '../../store/useGameStore';
 
@@ -44,6 +44,7 @@ export function HomeScreen() {
   const [code, setCode] = useState('');
   const [touched, setTouched] = useState(false);
   const [turnTimeout, setTurnTimeout] = useState<number>(DEFAULT_TURN_TIMEOUT);
+  const [virus2, setVirus2] = useState(false);
 
   const trimmed = nickname.trim();
   const nicknameValid = trimmed.length >= NICKNAME_MIN && trimmed.length <= NICKNAME_MAX;
@@ -54,7 +55,7 @@ export function HomeScreen() {
   const handleCreate = () => {
     setTouched(true);
     if (!nicknameValid || !online) return;
-    createRoom(trimmed, turnTimeout);
+    createRoom(trimmed, turnTimeout, virus2 ? ['VIRUS_2'] : []);
   };
 
   const handleJoin = (e: FormEvent) => {
@@ -143,6 +144,52 @@ export function HomeScreen() {
               );
             })}
           </div>
+        </fieldset>
+
+        <fieldset className="mt-5">
+          <legend className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-slate-200">
+            <Layers size={15} className="text-pulse-400" /> Expansiones (al crear sala)
+          </legend>
+          <button
+            id="expansion-virus2-toggle"
+            type="button"
+            role="switch"
+            aria-checked={virus2}
+            onClick={() => setVirus2((v) => !v)}
+            className={`flex w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left transition ${
+              virus2
+                ? 'border-cyan-300/70 bg-cyan-400/10 shadow-[0_0_24px_-6px_hsl(187_95%_62%/0.8)]'
+                : 'border-white/10 bg-black/25 hover:border-white/25 hover:bg-white/5'
+            }`}
+          >
+            <span
+              className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${
+                virus2 ? 'bg-cyan-400/20 text-cyan-200' : 'bg-white/5 text-slate-400'
+              }`}
+            >
+              <Cpu size={22} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-white">
+                Virus! 2 Evolution (+33 cartas)
+              </span>
+              <span className="block text-xs text-slate-400">
+                Órgano biónico, virus evolucionados, medicinas experimentales y 4 nuevos tratamientos.
+              </span>
+            </span>
+            <span
+              aria-hidden="true"
+              className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                virus2 ? 'bg-cyan-400' : 'bg-white/15'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${
+                  virus2 ? 'left-[22px]' : 'left-0.5'
+                }`}
+              />
+            </span>
+          </button>
         </fieldset>
 
         <button

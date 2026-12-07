@@ -5,15 +5,22 @@ import {
   Bone,
   Brain,
   Bug,
+  Cpu,
   Crosshair,
+  FlaskConical,
   Hand,
   Heart,
+  Hourglass,
   Lock,
+  ShieldAlert,
   ShieldCheck,
   Shuffle,
+  Siren,
   Skull,
   Sparkles,
+  Stethoscope,
   Syringe,
+  Zap,
   type LucideIcon,
 } from 'lucide-react';
 import type {
@@ -21,6 +28,7 @@ import type {
   Card,
   CardColor,
   CardType,
+  CardVariant,
   ClientGameStateDTO,
   OrganSlot,
   OrganStatus,
@@ -93,6 +101,15 @@ export const COLOR_STYLES: Record<CardColor, ColorStyle> = {
     chip: 'bg-rainbow-soft text-white border-white/40',
     glow: 'hsl(290 90% 65% / 0.55)',
   },
+  BIONIC: {
+    label: 'Biónico',
+    organName: 'Biónico',
+    Icon: Cpu,
+    face: 'border-cyan-300/80 bg-linear-to-br from-slate-300/35 via-cyan-900/55 to-slate-950',
+    text: 'text-cyan-200',
+    chip: 'bg-cyan-400/20 text-cyan-100 border-cyan-300/50',
+    glow: 'hsl(187 95% 62% / 0.6)',
+  },
   NONE: {
     label: 'Tratamiento',
     organName: 'Tratamiento',
@@ -110,7 +127,64 @@ export const ORGAN_FULL_NAMES: Record<Exclude<CardColor, 'NONE'>, string> = {
   BLUE: 'Cerebro',
   YELLOW: 'Hueso',
   MULTICOLOR: 'Órgano Comodín',
+  BIONIC: 'Órgano Biónico',
 };
+
+// ---------------------------------------------------------------------------
+// Variantes de VIRUS_2 (SPEC §7.2 / §7.4)
+// ---------------------------------------------------------------------------
+
+export interface VariantMeta {
+  /** Etiqueta corta con la regla clave. */
+  label: string;
+  /** Nombre corto para chips compactos. */
+  short: string;
+  Icon: LucideIcon;
+  /** Clases de chip/insignia. */
+  badge: string;
+  /** Clases de anillo/borde distintivo para la carta. */
+  ring: string;
+}
+
+export const VARIANT_META: Record<Exclude<CardVariant, 'NORMAL'>, VariantMeta> = {
+  BIONIC: {
+    label: 'Órgano Biónico (Inmune a virus)',
+    short: 'Biónico',
+    Icon: Cpu,
+    badge: 'bg-cyan-400/20 text-cyan-100 border-cyan-300/60',
+    ring: 'outline-2 -outline-offset-3 outline outline-cyan-300/70',
+  },
+  EVOLVED: {
+    label: 'Evolucionado (Solo medicina experimental)',
+    short: 'Evolucionado',
+    Icon: Zap,
+    badge: 'bg-lime-400/20 text-lime-100 border-lime-300/60',
+    ring: 'outline-2 -outline-offset-3 outline outline-lime-300/70',
+  },
+  EXPERIMENTAL: {
+    label: 'Experimental (Inmuniza al instante)',
+    short: 'Experimental',
+    Icon: FlaskConical,
+    badge: 'bg-amber-300/20 text-amber-100 border-amber-200/60',
+    ring: 'outline-2 -outline-offset-3 outline outline-amber-200/80',
+  },
+};
+
+/** Metadatos de variante de una carta, o `null` si es una carta clásica (`NORMAL`). */
+export function variantMetaOf(card: Card): VariantMeta | null {
+  if (card.variant === 'NORMAL') return card.color === 'BIONIC' ? VARIANT_META.BIONIC : null;
+  return VARIANT_META[card.variant];
+}
+
+/** Órgano biónico: inmune a VIRUS/MEDICINE/CONTAGION (SPEC §7.4.1). */
+export function isBionicSlot(slot: OrganSlot): boolean {
+  return slot.organCard.color === 'BIONIC' || slot.organCard.variant === 'BIONIC';
+}
+
+/** Órgano infectado por un Virus Evolucionado: solo lo cura una Medicina Experimental (SPEC §7.4.2). */
+export function isEvolvedInfected(slot: OrganSlot): boolean {
+  return slot.status === 'INFECTED' && slot.modifiers[0]?.variant === 'EVOLVED';
+}
 
 // ---------------------------------------------------------------------------
 // Tipos de carta y tratamientos
@@ -151,6 +225,26 @@ export const TREATMENT_META: Record<
     name: 'Error Médico',
     description: 'Intercambia tu cuerpo entero con un rival.',
     Icon: Shuffle,
+  },
+  HAZMAT_SUIT: {
+    name: 'Traje de Protección',
+    description: 'Solo como reacción: te protege de una carta que te ataca.',
+    Icon: ShieldAlert,
+  },
+  SECOND_OPINION: {
+    name: 'Segunda Opinión',
+    description: 'Intercambia tu mano con la de un rival.',
+    Icon: Stethoscope,
+  },
+  OVERTIME: {
+    name: 'Horas Extra',
+    description: 'Juega hasta 2 cartas más este turno sin robar.',
+    Icon: Hourglass,
+  },
+  QUARANTINE: {
+    name: 'Cuarentena',
+    description: 'Retira de un órgano infectado su virus y lo saca del juego.',
+    Icon: Siren,
   },
 };
 
@@ -210,6 +304,7 @@ export function getSlotVirus(slot: OrganSlot): Card | undefined {
   return slot.modifiers.find((m) => m.type === 'VIRUS');
 }
 
+
 // ---------------------------------------------------------------------------
 // Texto del feed de última jugada
 // ---------------------------------------------------------------------------
@@ -226,12 +321,18 @@ const TREATMENT_FROM_PREFIX: Record<string, TreatmentType> = {
   contagion: 'CONTAGION',
   latex_glove: 'LATEX_GLOVE',
   medical_error: 'MEDICAL_ERROR',
+  hazmat_suit: 'HAZMAT_SUIT',
+  second_opinion: 'SECOND_OPINION',
+  overtime: 'OVERTIME',
+  quarantine: 'QUARANTINE',
 };
 
 /** Todas las cartas visibles para el jugador (para resolver ids → nombre). */
 function knownCards(game: ClientGameStateDTO): Card[] {
-  const cards: Card[] = [...game.me.hand];
+  const cards: Card[] = [...game.me.hand, ...game.decks.quarantinePile];
   if (game.decks.topDiscardCard) cards.push(game.decks.topDiscardCard);
+  if (game.pendingReaction) cards.push(game.pendingReaction.attackCard);
+  if (game.pendingRedirect) cards.push(game.pendingRedirect.card);
   const bodies = [game.me.body, ...game.opponents.map((o) => o.body)];
   for (const body of bodies) {
     for (const slot of body) cards.push(slot.organCard, ...slot.modifiers);
@@ -239,17 +340,32 @@ function knownCards(game: ClientGameStateDTO): Card[] {
   return cards;
 }
 
+/** Descompone un id del mazo (`organ-red-03`, `v2-virus-red-45`, `v2-treatment-hazmat_suit-90`). */
+function parseCardId(cardId: string): { isV2: boolean; kind: string; sub: string } {
+  const parts = cardId.split('-');
+  const isV2 = parts[0] === 'v2';
+  const rest = isV2 ? parts.slice(1) : parts;
+  return { isV2, kind: rest[0] ?? '', sub: rest[1] ?? '' };
+}
+
+/** Tipo de tratamiento de una carta a partir de su id (visible o reconstruido por prefijo). */
+export function treatmentOfId(cardId: string, game: ClientGameStateDTO): TreatmentType | null {
+  const known = knownCards(game).find((c) => c.id === cardId);
+  if (known) return known.treatmentType;
+  const { kind, sub } = parseCardId(cardId);
+  return kind === 'treatment' ? (TREATMENT_FROM_PREFIX[sub] ?? null) : null;
+}
+
 /**
- * Los ids del mazo tienen forma `organ-red-03`, `virus-multicolor-62`, `treatment-organ_thief-65`.
- * Si la carta no está visible, se reconstruye el nombre a partir del prefijo del id.
+ * Los ids del mazo tienen forma `organ-red-03`, `virus-multicolor-62`, `treatment-organ_thief-65`
+ * (y con prefijo `v2-` en la expansión). Si la carta no está visible, se reconstruye el nombre
+ * a partir del prefijo del id.
  */
 export function cardNameFromId(cardId: string, game: ClientGameStateDTO): string {
   const known = knownCards(game).find((c) => c.id === cardId);
   if (known) return known.name;
 
-  const parts = cardId.split('-');
-  const kind = parts[0] ?? '';
-  const sub = parts[1] ?? '';
+  const { isV2, kind, sub } = parseCardId(cardId);
   const treatment = kind === 'treatment' ? TREATMENT_FROM_PREFIX[sub] : undefined;
   if (treatment) return TREATMENT_META[treatment].name;
 
@@ -258,8 +374,12 @@ export function cardNameFromId(cardId: string, game: ClientGameStateDTO): string
   const style = COLOR_STYLES[color];
   if (type && style) {
     if (type === 'ORGAN') {
-      return color === 'MULTICOLOR' ? ORGAN_FULL_NAMES.MULTICOLOR : `Órgano ${style.organName}`;
+      return color === 'MULTICOLOR' || color === 'BIONIC'
+        ? ORGAN_FULL_NAMES[color]
+        : `Órgano ${style.organName}`;
     }
+    if (isV2 && type === 'VIRUS') return `Virus Evolucionado ${style.label}`;
+    if (isV2 && type === 'MEDICINE') return `Medicina Experimental ${style.label}`;
     return `${CARD_TYPE_META[type].label} ${style.label}`;
   }
   return 'una carta';
@@ -268,6 +388,10 @@ export function cardNameFromId(cardId: string, game: ClientGameStateDTO): string
 export function nicknameOf(game: ClientGameStateDTO, playerId: string): string {
   if (game.me.playerId === playerId) return game.me.nickname;
   return game.opponents.find((o) => o.playerId === playerId)?.nickname ?? 'Un jugador';
+}
+
+function whoLabel(game: ClientGameStateDTO, playerId: string): string {
+  return playerId === game.me.playerId ? 'ti' : nicknameOf(game, playerId);
 }
 
 /** Traduce `lastActionLog` a un mensaje legible en español. */
@@ -279,14 +403,30 @@ export function describeLastAction(game: ClientGameStateDTO, log: ActionLog): st
   switch (log.actionType) {
     case 'PLAY_CARD': {
       const verb = isYou ? 'jugaste' : 'jugó';
-      const targets = (log.targets ?? [])
-        .filter((id, i, arr) => arr.indexOf(id) === i)
-        .map((id) => (id === game.me.playerId ? 'ti' : nicknameOf(game, id)));
+      const uniqueTargets = (log.targets ?? []).filter((id, i, arr) => arr.indexOf(id) === i);
+      const targets = uniqueTargets.map((id) => whoLabel(game, id));
       const suffix = targets.length ? ` sobre ${targets.join(' y ')}` : '';
-      return `${actor} ${verb} ${cardName ?? 'una carta'}${suffix}.`;
+      const treatment = log.cardPlayed ? treatmentOfId(log.cardPlayed, game) : null;
+
+      switch (treatment) {
+        case 'HAZMAT_SUIT':
+          return `🛡 ${isYou ? 'Usaste' : `${actor} usó`} el Traje de Protección${suffix}.`;
+        case 'QUARANTINE':
+          return `🚨 ${actor} ${verb} Cuarentena${suffix}: el virus fue enviado a la zona de cuarentena.`;
+        case 'SECOND_OPINION':
+          return `🩺 ${actor} ${verb} Segunda Opinión${
+            targets.length ? ` e intercambió su mano con ${targets.join(' y ')}` : ''
+          }.`;
+        case 'OVERTIME':
+          return `⏳ ${actor} ${verb} Horas Extra: ¡jugadas extra este turno!`;
+        default:
+          return `${actor} ${verb} ${cardName ?? 'una carta'}${suffix}.`;
+      }
     }
     case 'DISCARD':
       return isYou ? 'Tú descartaste cartas de tu mano.' : `${actor} descartó cartas de su mano.`;
+    case 'END_TURN':
+      return isYou ? 'Tú terminaste tu turno.' : `${actor} terminó su turno.`;
     case 'AUTO_PASS':
       return `⏱ Auto-Pass: a ${isYou ? 'ti' : nicknameOf(game, log.actorId)} se le acabó el tiempo${
         cardName ? ` y se descartó ${cardName}` : ''
@@ -296,4 +436,29 @@ export function describeLastAction(game: ClientGameStateDTO, log: ActionLog): st
     default:
       return '';
   }
+}
+
+/**
+ * Texto prioritario del feed mientras hay una ventana de reacción o una redirección en curso
+ * (SPEC §7.5.4). Devuelve `null` si no aplica.
+ */
+export function describeReactionState(game: ClientGameStateDTO): string | null {
+  const reaction = game.pendingReaction;
+  if (reaction) {
+    const attackerIsMe = reaction.attackerId === game.me.playerId;
+    const attacker = attackerIsMe ? 'Tú' : nicknameOf(game, reaction.attackerId);
+    const verb = attackerIsMe ? 'jugaste' : 'jugó';
+    const cardName = cardNameFromId(reaction.attackCard.id, game);
+    return reaction.canReact
+      ? `🛡 ${attacker} ${verb} ${cardName} contra ti: ¿usas el Traje de Protección?`
+      : `⏳ ${attacker} ${verb} ${cardName}. Esperando posible respuesta con Traje de Protección…`;
+  }
+  const redirect = game.pendingRedirect;
+  if (redirect && game.turnSubPhase === 'MUST_REDIRECT') {
+    const excluded = redirect.excludedPlayerIds.map((id) => whoLabel(game, id)).join(' y ');
+    return `🛡 ¡Traje de Protección activado${excluded ? ` por ${excluded}` : ''}! ${
+      game.turnState.isMyTurn ? 'Elige' : `${nicknameOf(game, game.turnState.currentPlayerId)} elige`
+    } un nuevo objetivo para ${cardNameFromId(redirect.card.id, game)}.`;
+  }
+  return null;
 }

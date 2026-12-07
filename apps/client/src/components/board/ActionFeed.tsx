@@ -1,13 +1,19 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Activity } from 'lucide-react';
 import type { ClientGameStateDTO } from '@virus/shared';
-import { describeLastAction } from './cardMeta';
+import { describeLastAction, describeReactionState } from './cardMeta';
 
-/** Banner con la última jugada traducida a español. */
+/** Banner con la última jugada traducida a español (o el estado de reacción/redirección en curso). */
 export function ActionFeed({ game }: { game: ClientGameStateDTO }) {
   const log = game.lastActionLog;
-  const text = log ? describeLastAction(game, log) : 'La partida ha comenzado. ¡Buena suerte!';
-  const key = log ? `${log.timestamp}-${log.actionType}-${log.actorId}` : 'start';
+  const reactionText = describeReactionState(game);
+  const text =
+    reactionText ?? (log ? describeLastAction(game, log) : 'La partida ha comenzado. ¡Buena suerte!');
+  const key = reactionText
+    ? `reaction-${game.pendingReaction?.expiresAt ?? 'redirect'}-${game.pendingRedirect?.card.id ?? ''}`
+    : log
+      ? `${log.timestamp}-${log.actionType}-${log.actorId}`
+      : 'start';
 
   return (
     <div
@@ -23,7 +29,7 @@ export function ActionFeed({ game }: { game: ClientGameStateDTO }) {
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: -16 }}
           transition={{ duration: 0.2 }}
-          className="truncate"
+          className="min-w-0 text-balance sm:truncate"
         >
           {text}
         </motion.p>

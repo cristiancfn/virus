@@ -1,7 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion';
+import { Cpu, Zap } from 'lucide-react';
 import type { OrganSlot } from '@virus/shared';
 import { CardView } from './CardView';
-import { STATUS_META } from './cardMeta';
+import { STATUS_META, VARIANT_META, isBionicSlot, isEvolvedInfected } from './cardMeta';
 
 export type SlotHighlight = 'none' | 'valid' | 'selected' | 'dim';
 
@@ -23,6 +24,13 @@ export function OrganSlotView({ slot, highlight = 'none', onClick }: OrganSlotVi
   const status = STATUS_META[slot.status];
   const StatusIcon = status.Icon;
   const clickable = Boolean(onClick) && highlight !== 'dim' && highlight !== 'none';
+  const bionic = isBionicSlot(slot);
+  const evolved = isEvolvedInfected(slot);
+  const accent = evolved
+    ? 'shadow-[0_0_22px_-4px_hsl(80_90%_55%/0.7)]'
+    : bionic
+      ? 'shadow-[0_0_22px_-4px_hsl(187_95%_62%/0.6)]'
+      : '';
 
   return (
     <motion.div
@@ -33,7 +41,7 @@ export function OrganSlotView({ slot, highlight = 'none', onClick }: OrganSlotVi
       transition={{ type: 'spring', stiffness: 320, damping: 26 }}
       role={clickable ? 'button' : undefined}
       tabIndex={clickable ? 0 : undefined}
-      aria-label={`${slot.organCard.name} (${status.label})`}
+      aria-label={`${slot.organCard.name} (${status.label}${bionic ? ', biónico' : ''}${evolved ? ', virus evolucionado' : ''})`}
       id={`slot-${slot.slotId}`}
       onClick={clickable ? onClick : undefined}
       onKeyDown={
@@ -47,7 +55,7 @@ export function OrganSlotView({ slot, highlight = 'none', onClick }: OrganSlotVi
           : undefined
       }
       whileHover={clickable ? { scale: 1.05 } : undefined}
-      className={`relative flex flex-col items-center gap-1.5 rounded-2xl border-2 p-2 transition-colors ${HIGHLIGHT_CLASSES[highlight]} ${
+      className={`relative flex flex-col items-center gap-1.5 rounded-2xl border-2 p-2 transition-colors ${HIGHLIGHT_CLASSES[highlight]} ${accent} ${
         clickable ? 'cursor-pointer' : ''
       }`}
     >
@@ -69,12 +77,30 @@ export function OrganSlotView({ slot, highlight = 'none', onClick }: OrganSlotVi
         </div>
       </div>
 
-      <span
-        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${status.badge}`}
-      >
-        <StatusIcon size={12} />
-        {status.label}
-      </span>
+      <div className="flex flex-wrap items-center justify-center gap-1">
+        <span
+          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${status.badge}`}
+        >
+          <StatusIcon size={12} />
+          {status.label}
+        </span>
+        {bionic && (
+          <span
+            title={VARIANT_META.BIONIC.label}
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${VARIANT_META.BIONIC.badge}`}
+          >
+            <Cpu size={12} /> Biónico
+          </span>
+        )}
+        {evolved && (
+          <span
+            title={VARIANT_META.EVOLVED.label}
+            className={`inline-flex animate-pulse items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${VARIANT_META.EVOLVED.badge}`}
+          >
+            <Zap size={12} /> Evolucionado
+          </span>
+        )}
+      </div>
     </motion.div>
   );
 }
