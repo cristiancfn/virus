@@ -1,5 +1,5 @@
 export type ExpansionId = 'VIRUS_2' | 'HALLOWEEN';
-export type CardVariant = 'NORMAL' | 'EVOLVED' | 'EXPERIMENTAL' | 'BIONIC';
+export type CardVariant = 'NORMAL' | 'EVOLVED' | 'EXPERIMENTAL' | 'BIONIC' | 'MUTANT';
 export type CardType = 'ORGAN' | 'VIRUS' | 'MEDICINE' | 'TREATMENT';
 export type CardColor =
   | 'RED'
@@ -8,6 +8,7 @@ export type CardColor =
   | 'YELLOW'
   | 'MULTICOLOR'
   | 'BIONIC'
+  | 'ORANGE'
   | 'NONE';
 export type TreatmentType =
   | 'TRANSPLANT'
@@ -18,7 +19,13 @@ export type TreatmentType =
   | 'HAZMAT_SUIT'
   | 'SECOND_OPINION'
   | 'OVERTIME'
-  | 'QUARANTINE';
+  | 'QUARANTINE'
+  | 'TRICK_OR_TREAT'
+  | 'ALIEN_TRANSPLANT'
+  | 'FAILED_EXPERIMENT'
+  | 'BODY_SWAP'
+  | 'APPARITION'
+  | 'COLOR_THIEF';
 export type OrganStatus = 'HEALTHY' | 'INFECTED' | 'VACCINATED' | 'IMMUNIZED';
 export type RoomStatus = 'WAITING' | 'IN_PROGRESS' | 'FINISHED' | 'ABANDONED';
 
@@ -49,6 +56,8 @@ export interface ServerPlayer {
   isConnected: boolean;
   hand: Card[];
   body: OrganSlot[];
+  /** HALLOWEEN (SPEC §8.5.1): carta `TRICK_OR_TREAT` puesta sobre el cuerpo; bloquea la victoria. */
+  trickOrTreatCard: Card | null;
 }
 
 export interface ActionLog {
@@ -64,8 +73,14 @@ export interface ActionLog {
  * - `POST_SECOND_OPINION`: tras `SECOND_OPINION`, se puede jugar opcionalmente 1 carta recibida o `END_TURN`.
  * - `OVERTIME`: `HORAS EXTRA`; ver `remainingPlays`. Se puede cerrar con `END_TURN`.
  * - `MUST_REDIRECT`: tras un `HAZMAT_SUIT`, el atacante debe elegir un nuevo objetivo válido.
+ * - `POST_APPARITION`: tras `APPARITION` (SPEC §8.5.5), solo se puede jugar la carta recuperada
+ *   (`apparitionCardId`) o `END_TURN`; prohibido `DISCARD`.
  */
-export type TurnSubPhase = 'POST_SECOND_OPINION' | 'OVERTIME' | 'MUST_REDIRECT';
+export type TurnSubPhase =
+  | 'POST_SECOND_OPINION'
+  | 'OVERTIME'
+  | 'MUST_REDIRECT'
+  | 'POST_APPARITION';
 
 /**
  * Ventana de reacción abierta cuando un rival afectado puede responder con `HAZMAT_SUIT`
@@ -161,8 +176,10 @@ export interface GameState {
   pendingReaction?: PendingReaction;
   /** Redirección obligatoria en curso (`turnSubPhase === 'MUST_REDIRECT'`). */
   pendingRedirect?: PendingRedirect;
-  /** INTERNO: sub-fase a restaurar tras resolver la redirección (OVERTIME / POST_SECOND_OPINION). */
-  resumeSubPhase?: 'POST_SECOND_OPINION' | 'OVERTIME';
+  /** INTERNO: sub-fase a restaurar tras resolver la redirección (OVERTIME / POST_SECOND_OPINION / POST_APPARITION). */
+  resumeSubPhase?: 'POST_SECOND_OPINION' | 'OVERTIME' | 'POST_APPARITION';
+  /** Id de la carta recuperada por `APPARITION` (`turnSubPhase === 'POST_APPARITION'`). */
+  apparitionCardId?: string;
 }
 
 // ---------- Estado sanitizado para el cliente ----------
@@ -174,6 +191,7 @@ export interface PublicOpponentDTO {
   isConnected: boolean;
   handCount: number;
   body: OrganSlot[];
+  trickOrTreatCard: Card | null;
 }
 
 export interface ClientGameStateDTO {
@@ -203,6 +221,7 @@ export interface ClientGameStateDTO {
     isHost: boolean;
     hand: Card[];
     body: OrganSlot[];
+    trickOrTreatCard: Card | null;
   };
   opponents: PublicOpponentDTO[];
   winnerId: string | null;
@@ -212,13 +231,22 @@ export interface ClientGameStateDTO {
   /** Vista filtrada por espectador: ver `ClientPendingReaction`. */
   pendingReaction?: ClientPendingReaction;
   pendingRedirect?: PendingRedirect;
+  apparitionCardId?: string;
 }
 
 // ---------- Protocolo WebSocket ----------
 
+export type ExperimentMode = 'VIRUS' | 'MEDICINE';
+export type SwapDirection = 'CLOCKWISE' | 'COUNTER_CLOCKWISE';
+
 export type PlayCardTarget =
   | null
-  | { targetPlayerId: string; targetSlotId: string }
+  /** VIRUS, MEDICINE, ORGAN_THIEF, QUARANTINE, COLOR_THIEF, MUTANT y FAILED_EXPERIMENT (`experimentMode`). */
+  | { targetPlayerId: string; targetSlotId: string; experimentMode?: ExperimentMode }
+  /** ALIEN_TRANSPLANT (SPEC §8.5.2). */
+  | { sourcePlayerId: string; sourceSlotId: string; targetPlayerId: string; targetSlotId: string }
+  /** BODY_SWAP (SPEC §8.5.4). */
+  | { direction: SwapDirection }
   | {
     firstPlayerId: string;
     firstSlotId: string;

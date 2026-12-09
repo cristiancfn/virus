@@ -89,6 +89,7 @@ function mkState(
     isConnected: true,
     hand: s.hand ?? filler(3),
     body: s.body ?? [],
+    trickOrTreatCard: null,
   }));
   return {
     roomId: 'ROOM01',

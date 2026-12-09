@@ -33,20 +33,51 @@ El generador del mazo (`deck.ts`) debe instanciar exactamente **68 cartas** con 
 ### 3.1. Enums y Entidades Base
 
 ```typescript
+export type ExpansionId = 'VIRUS_2' | 'HALLOWEEN';
 export type CardType = 'ORGAN' | 'VIRUS' | 'MEDICINE' | 'TREATMENT';
-export type CardColor = 'RED' | 'GREEN' | 'BLUE' | 'YELLOW' | 'MULTICOLOR' | 'NONE';
+export type CardVariant = 'NORMAL' | 'EVOLVED' | 'EXPERIMENTAL' | 'BIONIC' | 'MUTANT';
+export type CardColor =
+  | 'RED'
+  | 'GREEN'
+  | 'BLUE'
+  | 'YELLOW'
+  | 'MULTICOLOR'
+  | 'BIONIC'
+  | 'ORANGE'
+  | 'NONE';
+
 export type TreatmentType =
+  // Juego Base
   | 'TRANSPLANT'
   | 'ORGAN_THIEF'
   | 'CONTAGION'
   | 'LATEX_GLOVE'
-  | 'MEDICAL_ERROR';
+  | 'MEDICAL_ERROR'
+  // Virus! 2 Evolution
+  | 'HAZMAT_SUIT'
+  | 'SECOND_OPINION'
+  | 'OVERTIME'
+  | 'QUARANTINE'
+  // Virus! Halloween
+  | 'TRICK_OR_TREAT'
+  | 'ALIEN_TRANSPLANT'
+  | 'FAILED_EXPERIMENT'
+  | 'BODY_SWAP'
+  | 'APPARITION'
+  | 'COLOR_THIEF';
+
 export type OrganStatus = 'HEALTHY' | 'INFECTED' | 'VACCINATED' | 'IMMUNIZED';
 export type RoomStatus = 'WAITING' | 'IN_PROGRESS' | 'FINISHED' | 'ABANDONED';
+export type TurnSubPhase =
+  | 'POST_SECOND_OPINION'
+  | 'OVERTIME'
+  | 'MUST_REDIRECT'
+  | 'POST_APPARITION';
 
 export interface Card {
   id: string;
   type: CardType;
+  variant: CardVariant;
   color: CardColor;
   treatmentType: TreatmentType | null;
   name: string;
@@ -72,14 +103,32 @@ export interface ServerPlayer {
   isConnected: boolean;
   hand: Card[];
   body: OrganSlot[];
+  trickOrTreatCard: Card | null; // Carta Truco o Trato activa sobre el cuerpo
 }
 
 export interface ActionLog {
   actorId: string;
-  actionType: 'PLAY_CARD' | 'DISCARD' | 'AUTO_PASS' | 'LATEX_GLOVE_SKIP';
+  actionType: 'PLAY_CARD' | 'DISCARD' | 'END_TURN' | 'AUTO_PASS' | 'LATEX_GLOVE_SKIP';
   cardPlayed?: string;
   targets?: string[];
   timestamp: string;
+}
+
+export interface PendingReaction {
+  attackerId: string;
+  defenderIds: string[];
+  attackCard: Card;
+  target: PlayCardTarget;
+  openedAt: number;
+  expiresAt: number;
+  isRedirected: boolean;
+  responses: Record<string, boolean>;
+}
+
+export interface PendingRedirect {
+  card: Card;
+  excludedPlayerIds: string[];
+  isRedirected: true;
 }
 
 export interface GameState {
@@ -90,7 +139,8 @@ export interface GameState {
     minPlayers: number;         // Default: 2
     maxPlayers: number;         // Default: 6
     organsToWin: number;        // Default: 4
-    turnTimeoutSeconds: number; // Parametrizable por el Host al crear sala: entre 15 y 120 (Default: 45)
+    turnTimeoutSeconds: number; // Parametrizable por el Host: entre 15 y 120 (Default: 45)
+    expansions: ExpansionId[];  // Default: []
   };
   turnState: {
     currentPlayerId: string;
@@ -99,9 +149,16 @@ export interface GameState {
     turnNumber: number;
     turnStartedAt: number;
   };
+  turnSubPhase?: TurnSubPhase;
+  remainingPlays?: number;
+  pendingReaction?: PendingReaction;
+  pendingRedirect?: PendingRedirect;
+  resumeSubPhase?: 'POST_SECOND_OPINION' | 'OVERTIME';
+  apparitionCardId?: string;
   decks: {
     drawPile: Card[];
     discardPile: Card[];
+    quarantinePile: Card[];
   };
   players: ServerPlayer[];
   winnerId: string | null;
@@ -119,13 +176,33 @@ export interface PublicOpponentDTO {
   isConnected: boolean;
   handCount: number; // Oculta las cartas reales del rival
   body: OrganSlot[];
+  trickOrTreatCard: Card | null;
 }
+
+export type ClientPendingReactionDTO =
+  | {
+      canReact: true;
+      attackerId: string;
+      attackCard: Card;
+      target: PlayCardTarget;
+      expiresAt: number;
+      isRedirected: boolean;
+      defenderIds: string[]; // Solo contiene el playerId del defensor actual
+    }
+  | {
+      canReact: false;
+      attackerId: string;
+      attackCard: Card;
+      expiresAt: number;
+      isRedirected: boolean;
+    };
 
 export interface ClientGameStateDTO {
   roomId: string;
   status: RoomStatus;
   config: {
     turnTimeoutSeconds: number;
+    expansions: ExpansionId[];
   };
   turnState: {
     currentPlayerId: string;
@@ -134,10 +211,16 @@ export interface ClientGameStateDTO {
     turnRemainingSeconds: number;
     turnNumber: number;
   };
+  turnSubPhase?: TurnSubPhase;
+  remainingPlays?: number;
+  pendingReaction?: ClientPendingReactionDTO;
+  pendingRedirect?: PendingRedirect;
+  apparitionCardId?: string;
   decks: {
     drawPileCount: number; // Oculta el orden del mazo
     discardPileCount: number;
     topDiscardCard: Card | null;
+    quarantinePile: Card[];
   };
   me: {
     playerId: string;
@@ -145,6 +228,7 @@ export interface ClientGameStateDTO {
     isHost: boolean;
     hand: Card[];
     body: OrganSlot[];
+    trickOrTreatCard: Card | null;
   };
   opponents: PublicOpponentDTO[];
   winnerId: string | null;
@@ -218,17 +302,18 @@ Al jugarse cualquier carta de tratamiento, la carta de tratamiento en sí siempr
 
 ### 5.1. Catálogo de Eventos
 - **Cliente → Servidor:**
-  - `room:create`: `{ nickname: string, turnTimeoutSeconds?: number }` (Entero entre 15 y 120, default: `45`)
+  - `room:create`: `{ nickname: string, turnTimeoutSeconds?: number, expansions?: ExpansionId[] }` (Timeout entero entre 15 y 120, default: `45`; `expansions` default: `[]`)
   - `room:join`: `{ roomId: string, nickname: string }`
   - `room:leave`: `{ roomId: string }`
   - `room:reconnect`: `{ roomId: string, playerId: string, sessionToken: string }`
   - `game:start`: `{ roomId: string }`
   - `game:action`: `GameActionPayload` (ver sección 5.2)
+  - `game:reaction`: `{ roomId: string, useHazmat: boolean, cardId?: string }` (Respuesta fuera de turno ante `PENDING_REACTION`)
   - `game:force_skip`: `{ roomId: string }` (Exclusivo para el Host cuando el jugador del turno actual tiene `isConnected === false`)
   - `game:rematch`: `{ roomId: string }`
 - **Servidor → Cliente:**
   - `room:joined_success`: `{ roomId: string, playerId: string, sessionToken: string }`
-  - `room:updated`: `{ roomId: string, status: RoomStatus, config: { turnTimeoutSeconds: number }, players: { playerId: string, nickname: string, isHost: boolean, isConnected: boolean }[] }`
+  - `room:updated`: `{ roomId: string, status: RoomStatus, config: { turnTimeoutSeconds: number, expansions: ExpansionId[] }, players: { playerId: string, nickname: string, isHost: boolean, isConnected: boolean }[] }`
   - `game:state_sync`: `ClientGameStateDTO`
   - `game:action_error`: `{ code: string, message: string }`
   - `game:over`: `{ winnerId: string, winnerNickname: string, finalState: ClientGameStateDTO }`
@@ -236,6 +321,36 @@ Al jugarse cualquier carta de tratamiento, la carta de tratamiento en sí siempr
 ### 5.2. Esquemas Polimórficos de `game:action`
 
 ```typescript
+export type PlayCardTarget =
+  | null // ORGAN propio, LATEX_GLOVE, OVERTIME, APPARITION
+  | { targetPlayerId: string; targetSlotId: string } // VIRUS, MEDICINE, ORGAN_THIEF, QUARANTINE, MUTANT, COLOR_THIEF
+  | {
+      targetPlayerId: string;
+      targetSlotId: string;
+      experimentMode: 'VIRUS' | 'MEDICINE';
+    } // FAILED_EXPERIMENT
+  | {
+      firstPlayerId: string;
+      firstSlotId: string;
+      secondPlayerId: string;
+      secondSlotId: string;
+    } // TRANSPLANT
+  | {
+      sourcePlayerId: string;
+      sourceSlotId: string;
+      targetPlayerId: string;
+      targetSlotId: string;
+    } // ALIEN_TRANSPLANT
+  | {
+      transfers: Array<{
+        fromSlotId: string;
+        toPlayerId: string;
+        toSlotId: string;
+      }>;
+    } // CONTAGION
+  | { targetPlayerId: string } // MEDICAL_ERROR, SECOND_OPINION, TRICK_OR_TREAT
+  | { direction: 'CLOCKWISE' | 'COUNTER_CLOCKWISE' }; // BODY_SWAP
+
 export type GameActionPayload =
   | {
       roomId: string;
@@ -251,24 +366,13 @@ export type GameActionPayload =
       actionType: 'PLAY_CARD';
       payload: {
         cardId: string;
-        target:
-          | null // Para ORGAN propio o LATEX_GLOVE
-          | { targetPlayerId: string; targetSlotId: string } // Para VIRUS, MEDICINE, ORGAN_THIEF
-          | {
-              firstPlayerId: string;
-              firstSlotId: string;
-              secondPlayerId: string;
-              secondSlotId: string;
-            } // Para TRANSPLANT
-          | {
-              transfers: Array<{
-                fromSlotId: string;
-                toPlayerId: string;
-                toSlotId: string;
-              }>;
-            } // Para CONTAGION
-          | { targetPlayerId: string }; // Para MEDICAL_ERROR
+        target: PlayCardTarget;
       };
+    }
+  | {
+      roomId: string;
+      playerId: string;
+      actionType: 'END_TURN';
     };
 ```
 
@@ -384,3 +488,76 @@ Cada vez que el servidor procesa `game:action`:
 - **Resolución:** se resuelve cuando todos los defensores respondieron (game:reaction) o vence el plazo (pendientes = useHazmat: false); un defensor que se desconecta equivale a useHazmat: false. Quien usa el traje lo descarta sin robar. Errores: NO_PENDING_REACTION, NOT_A_DEFENDER, ALREADY_RESPONDED, INVALID_REACTION.
 - **ClientGameStateDTO.pendingReaction:** un defensor que aún no respondió recibe { canReact: true, attackerId, attackCard, target, expiresAt, isRedirected, defenderIds: [suPropioId] }; el resto (incluido el atacante) recibe { canReact: false, attackerId, attackCard, expiresAt, isRedirected } sin defenderIds.
 - **MUST_REDIRECT:** pendingRedirect: { card, excludedPlayerIds, isRedirected: true } (público). El atacante solo puede enviar PLAY_CARD con esa carta hacia un objetivo válido que no involucre a excludedPlayerIds (REDIRECT_REQUIRED / EXCLUDED_TARGET); la jugada se resuelve sin ventana de reacción. Si expira el turno, el servidor elige el primer objetivo válido determinista (orden de mesa) o descarta la carta. Si la jugada interrumpida estaba en OVERTIME/POST_SECOND_OPINION, la sub-fase se retoma tras resolver.
+
+---
+
+## 8. Expansión `HALLOWEEN` (Virus! Halloween — 12 Cartas)
+
+### 8.1. Tamaño del Mazo y Activación
+- Al incluir `'HALLOWEEN'` en `config.expansions`, se añaden **12 cartas** al mazo:
+  - Juego base + `HALLOWEEN` = **80 cartas**.
+  - Juego base + `VIRUS_2` + `HALLOWEEN` = **113 cartas**.
+
+### 8.2. Extensión del Modelo de Datos (`@virus/shared`)
+- `CardVariant` añade `'MUTANT'`.
+- `CardColor` añade `'ORANGE'`.
+- `TreatmentType` añade:
+  - `'TRICK_OR_TREAT'` (Truco o Trato)
+  - `'ALIEN_TRANSPLANT'` (Trasplante Alienígena)
+  - `'FAILED_EXPERIMENT'` (Experimento Fallido)
+  - `'BODY_SWAP'` (Cambio de Cuerpos)
+  - `'APPARITION'` (Aparición)
+  - `'COLOR_THIEF'` (Ladrones de Colores)
+- `PlayerState` y `ClientPlayerDTO` añaden `trickOrTreatCard: Card | null` (Default: `null`).
+- `turnSubPhase` añade `'POST_APPARITION'`, acompañado de `apparitionCardId?: string` en `GameState` y `ClientGameStateDTO`.
+- `ActionTarget` admite `direction?: 'CLOCKWISE' | 'COUNTER_CLOCKWISE'` (para `BODY_SWAP`) y `experimentMode?: 'VIRUS' | 'MEDICINE'` (para `FAILED_EXPERIMENT`).
+
+### 8.3. Composición Exacta de las 12 Cartas de `HALLOWEEN`
+
+| Tipo (`CardType`) | Variante (`CardVariant`) | Color (`CardColor`) | Subtipo (`TreatmentType`) | Cantidad | Total |
+| :--- | :--- | :--- | :--- | :---: | :---: |
+| `ORGAN` | `MUTANT` | `ORANGE` | `null` | 1 | 1 |
+| `TREATMENT` | `NORMAL` | `NONE` | `TRICK_OR_TREAT` (Truco o Trato) | 1 | 1 |
+| `TREATMENT` | `NORMAL` | `NONE` | `ALIEN_TRANSPLANT` (Trasplante Alienígena) | 2 | 2 |
+| `TREATMENT` | `NORMAL` | `NONE` | `FAILED_EXPERIMENT` (Experimento Fallido) | 2 | 2 |
+| `TREATMENT` | `NORMAL` | `NONE` | `BODY_SWAP` (Cambio de Cuerpos) | 1 | 1 |
+| `TREATMENT` | `NORMAL` | `NONE` | `APPARITION` (Aparición) | 1 | 1 |
+| `TREATMENT` | `NORMAL` | `RED`, `GREEN`, `BLUE`, `YELLOW` | `COLOR_THIEF` (Ladrones de Colores) | 1 de cada color | 4 |
+| **TOTAL EXPANSIÓN** | | | | | **12** |
+
+### 8.4. Reglas del Órgano Mutante (`MUTANT`)
+- **Objetivo requerido:** `{ targetPlayerId: string, targetSlotId: string }` (un `OrganSlot` existente del propio jugador activo, de cualquier estado, siempre que el jugador no posea ya el Órgano Mutante).
+- **Efecto:** El órgano propio seleccionado y todos sus modificadores (`modifiers`) se envían a `discardPile`, y el Órgano Mutante ocupa su lugar en estado `'HEALTHY'`.
+- **Interacciones:** Al tener `color: 'ORANGE'`, cuenta como un color independiente para los 4 órganos sanos de victoria. No puede recibir cartas `VIRUS` ni `MEDICINE` de colores básicos (`RED`, `GREEN`, `BLUE`, `YELLOW`), pero sí cartas `MULTICOLOR` (normales, evolucionadas o experimentales) y cualquier `TREATMENT`.
+
+### 8.5. Reglas de los 6 Tratamientos de `HALLOWEEN`
+
+1. **`TRICK_OR_TREAT` (Truco o Trato — 1 carta):**
+   - **Objetivo:** `{ targetPlayerId: string }` (un rival que no tenga ya `trickOrTreatCard`).
+   - **Efecto:** La carta se coloca sobre el cuerpo del rival (`targetPlayer.trickOrTreatCard = card`). Mientras un jugador tenga `trickOrTreatCard !== null`, **no puede ganar la partida** aunque tenga $\ge 4$ órganos sanos.
+   - **Transferencia:** Cuando un jugador con `trickOrTreatCard !== null` juega una carta que cura, vacuna o inmuniza un órgano de **otro jugador** (`MEDICINE`, `FAILED_EXPERIMENT` en modo `'MEDICINE'`, o `QUARANTINE` sobre un órgano rival), `trickOrTreatCard` se transfiere automáticamente al cuerpo de ese otro jugador. Mientras un jugador tenga `trickOrTreatCard`, los validadores permiten jugar medicinas sobre órganos rivales compatibles.
+
+2. **`ALIEN_TRANSPLANT` (Trasplante Alienígena — 2 cartas):**
+   - **Objetivo:** `{ sourcePlayerId, sourceSlotId, targetPlayerId, targetSlotId }` entre dos jugadores distintos (`sourcePlayerId !== targetPlayerId`).
+   - **Efecto:** Intercambia ambos `OrganSlot` (con sus modificadores), **incluyendo órganos en estado `'IMMUNIZED'`**, siempre que ninguno de los dos jugadores quede con dos órganos del mismo color tras el intercambio.
+
+3. **`FAILED_EXPERIMENT` (Experimento Fallido — 2 cartas):**
+   - **Objetivo:** `{ targetPlayerId, targetSlotId, experimentMode: 'VIRUS' | 'MEDICINE' }` sobre cualquier `OrganSlot` (propio o rival) que esté en estado `'INFECTED'` o `'VACCINATED'`.
+   - **Efecto:**
+     - Si el órgano está `'INFECTED'` y `experimentMode === 'VIRUS'`: extirpa el órgano (envía el órgano, su virus y `FAILED_EXPERIMENT` a `discardPile`).
+     - Si el órgano está `'INFECTED'` y `experimentMode === 'MEDICINE'`: si el virus existente es `NORMAL`, lo cura enviando virus y `FAILED_EXPERIMENT` a `discardPile` (órgano pasa a `'HEALTHY'`). Si el virus existente es `EVOLVED`, no puede curarse con medicina estándar (solo es válido en modo `'VIRUS'` para extirparlo).
+     - Si el órgano está `'VACCINATED'` y `experimentMode === 'VIRUS'`: destruye la vacuna (envía la medicina y `FAILED_EXPERIMENT` a `discardPile`, órgano pasa a `'HEALTHY'`).
+     - Si el órgano está `'VACCINATED'` y `experimentMode === 'MEDICINE'`: inmuniza el órgano (`FAILED_EXPERIMENT` se añade a `modifiers` y el estado pasa a `'IMMUNIZED'`).
+
+4. **`BODY_SWAP` (Cambio de Cuerpos — 1 carta):**
+   - **Objetivo:** `{ direction: 'CLOCKWISE' | 'COUNTER_CLOCKWISE' }`.
+   - **Efecto:** Todos los jugadores no protegidos rotan su cuerpo completo (`organs` y `trickOrTreatCard`) hacia el jugador adyacente según `turnOrder` en el sentido elegido (`CLOCKWISE` = índice `+1`, `COUNTER_CLOCKWISE` = índice `-1`). Si algún rival bloquea el efecto con `HAZMAT_SUIT`, conserva su cuerpo intacto y la rotación se realiza únicamente entre los jugadores restantes (si quedan $< 2$, la carta se descarta sin efecto). Tras la rotación se verifica la condición de victoria empezando por el jugador activo en orden de turno.
+
+5. **`APPARITION` (Aparición — 1 carta):**
+   - **Objetivo:** `null` (requiere `decks.discardPile.length > 0`).
+   - **Efecto:** Extrae la última carta de `decks.discardPile` (`recoveredCard`), envía `APPARITION` al tope de `decks.discardPile` y añade `recoveredCard` a la mano del jugador activo.
+   - **Sub-fase `POST_APPARITION`:** Si `recoveredCard` tiene al menos una jugada legal en ese momento, el turno entra en `turnSubPhase = 'POST_APPARITION'` (`remainingPlays = 1`, `apparitionCardId = recoveredCard.id`), permitiendo al jugador jugar únicamente `recoveredCard` o pulsar `END_TURN` para conservarla en mano (sin `DISCARD`). Si `recoveredCard` no tiene jugadas válidas (p. ej. `HAZMAT_SUIT`), permanece en la mano y el turno concluye reponiendo hasta 3 cartas.
+
+6. **`COLOR_THIEF` (Ladrones de Colores — 4 cartas: 1 por color básico):**
+   - **Objetivo:** `{ targetPlayerId, targetSlotId }` de un rival cuyo `organ.color === card.color`, siempre que el jugador activo no posea ya un órgano de ese color.
+   - **Efecto:** Traslada el `OrganSlot` completo (incluyendo órganos `'IMMUNIZED'`) al cuerpo del jugador activo.

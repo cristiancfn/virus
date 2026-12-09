@@ -1,11 +1,13 @@
 import type {
   Card,
+  ExperimentMode,
   GameActionPayload,
   GameState,
   OrganSlot,
   OrganStatus,
   PlayCardTarget,
   ServerPlayer,
+  SwapDirection,
 } from '@virus/shared';
 import { MAX_DISCARD_CARDS } from '@virus/shared';
 
@@ -39,7 +41,11 @@ export type EngineErrorCode =
   | 'NO_PENDING_REACTION'
   | 'NOT_A_DEFENDER'
   | 'ALREADY_RESPONDED'
-  | 'INVALID_REACTION';
+  | 'INVALID_REACTION'
+  | 'TRICK_OR_TREAT_ALREADY_PLACED'
+  | 'EXPERIMENT_INVALID_STATE'
+  | 'NO_DISCARD_CARD'
+  | 'APPARITION_CARD_ONLY';
 
 export interface EngineError {
   code: EngineErrorCode;
@@ -72,7 +78,10 @@ export function findSlot(player: ServerPlayer, slotId: string): OrganSlot | unde
  */
 export function computeOrganStatus(modifiers: readonly Card[]): OrganStatus {
   if (modifiers.some((m) => m.type === 'VIRUS')) return 'INFECTED';
-  const medicines = modifiers.filter((m) => m.type === 'MEDICINE');
+  // SPEC §8.5.3: un FAILED_EXPERIMENT apilado en modo MEDICINE actúa como una medicina más.
+  const medicines = modifiers.filter(
+    (m) => m.type === 'MEDICINE' || m.treatmentType === 'FAILED_EXPERIMENT',
+  );
   if (medicines.length >= 2 || medicines.some((m) => m.variant === 'EXPERIMENTAL')) {
     return 'IMMUNIZED';
   }
@@ -134,6 +143,16 @@ export function countHealthyOrgans(player: ServerPlayer): number {
   return player.body.filter(isHealthyForVictory).length;
 }
 
+/** SPEC §8.5.1: un jugador con `trickOrTreatCard` no puede ganar. */
+export function hasTrickOrTreat(player: ServerPlayer): boolean {
+  return !!player.trickOrTreatCard;
+}
+
+/** SPEC §8.4: el Órgano Mutante (`variant: 'MUTANT'`, color `ORANGE`). */
+export function isMutantCard(card: Card): boolean {
+  return card.type === 'ORGAN' && (card.variant === 'MUTANT' || card.color === 'ORANGE');
+}
+
 export function hasOrganColor(body: readonly OrganSlot[], color: Card['color']): boolean {
   return body.some((s) => s.organCard.color === color);
 }
@@ -153,9 +172,22 @@ export type ContagionTarget = {
   transfers: Array<{ fromSlotId: string; toPlayerId: string; toSlotId: string }>;
 };
 export type PlayerTarget = { targetPlayerId: string };
+export type AlienTransplantTarget = {
+  sourcePlayerId: string;
+  sourceSlotId: string;
+  targetPlayerId: string;
+  targetSlotId: string;
+};
+export type DirectionTarget = { direction: SwapDirection };
 
-export function isSlotTarget(t: PlayCardTarget): t is SlotTarget {
-  return t !== null && 'targetPlayerId' in t && 'targetSlotId' in t;
+export function isSlotTarget(t: PlayCardTarget): t is SlotTarget & { experimentMode?: ExperimentMode } {
+  return t !== null && 'targetPlayerId' in t && 'targetSlotId' in t && !('sourcePlayerId' in t);
+}
+export function isAlienTransplantTarget(t: PlayCardTarget): t is AlienTransplantTarget {
+  return t !== null && 'sourcePlayerId' in t && 'targetPlayerId' in t;
+}
+export function isDirectionTarget(t: PlayCardTarget): t is DirectionTarget {
+  return t !== null && 'direction' in t;
 }
 export function isTransplantTarget(t: PlayCardTarget): t is TransplantTarget {
   return t !== null && 'firstPlayerId' in t && 'secondPlayerId' in t;
@@ -203,11 +235,12 @@ export function validateDiscard(
   if (
     state.turnSubPhase === 'POST_SECOND_OPINION' ||
     state.turnSubPhase === 'OVERTIME' ||
-    state.turnSubPhase === 'MUST_REDIRECT'
+    state.turnSubPhase === 'MUST_REDIRECT' ||
+    state.turnSubPhase === 'POST_APPARITION'
   ) {
     return fail(
       'DISCARD_NOT_ALLOWED',
-      'No puedes descartar durante Segunda Opinión, Horas Extra ni una redirección obligatoria.',
+      'No puedes descartar durante Segunda Opinión, Horas Extra, Aparición ni una redirección obligatoria.',
     );
   }
   if (cardIds.length < 1 || cardIds.length > MAX_DISCARD_CARDS) {
@@ -252,6 +285,14 @@ export function validatePlayCard(
     return OK;
   }
 
+  // SPEC §8.5.5: en POST_APPARITION solo puede jugarse la carta recuperada.
+  if (state.turnSubPhase === 'POST_APPARITION' && card.id !== state.apparitionCardId) {
+    return fail(
+      'APPARITION_CARD_ONLY',
+      'Tras Aparición solo puedes jugar la carta recuperada o terminar el turno.',
+    );
+  }
+
   return validatePlayTarget(state, player, card, target);
 }
 
@@ -264,7 +305,9 @@ export function involvedPlayerIds(card: Card, target: PlayCardTarget): string[] 
   if (target === null) return [];
   if (isContagionTarget(target)) return [...new Set(target.transfers.map((t) => t.toPlayerId))];
   if (isTransplantTarget(target)) return [target.firstPlayerId, target.secondPlayerId];
-  if (card.type === 'MEDICINE') return [];
+  if (isAlienTransplantTarget(target)) return [target.sourcePlayerId, target.targetPlayerId];
+  if (isDirectionTarget(target)) return [];
+  if (card.type === 'MEDICINE' || card.type === 'ORGAN') return [];
   return [target.targetPlayerId];
 }
 
@@ -284,13 +327,34 @@ export function validatePlayTarget(
     case 'VIRUS':
       return validateVirus(state, card, target);
     case 'MEDICINE':
-      return validateMedicine(player, card, target);
+      return validateMedicine(state, player, card, target);
     case 'TREATMENT':
       return validateTreatment(state, player, card, target);
   }
 }
 
+/**
+ * SPEC §8.4: el Órgano Mutante exige elegir un órgano propio (cualquier estado) a reemplazar y
+ * solo puede haber uno por cuerpo.
+ */
+function validateMutant(player: ServerPlayer, target: PlayCardTarget): ValidationResult {
+  if (target === null || !isSlotTarget(target)) {
+    return fail('INVALID_TARGET', 'El Órgano Mutante requiere uno de tus órganos como objetivo.');
+  }
+  if (target.targetPlayerId !== player.playerId) {
+    return fail('INVALID_TARGET', 'El Órgano Mutante solo puede reemplazar un órgano propio.');
+  }
+  if (!findSlot(player, target.targetSlotId)) {
+    return fail('INVALID_TARGET', 'Órgano objetivo inexistente.');
+  }
+  if (player.body.some((s) => isMutantCard(s.organCard))) {
+    return fail('DUPLICATE_ORGAN_COLOR', 'Ya tienes un Órgano Mutante.');
+  }
+  return OK;
+}
+
 function validateOrgan(player: ServerPlayer, card: Card, target: PlayCardTarget): ValidationResult {
+  if (isMutantCard(card)) return validateMutant(player, target);
   if (target !== null) return fail('INVALID_TARGET', 'Un órgano no requiere objetivo.');
   if (hasOrganColor(player.body, card.color)) {
     return fail('DUPLICATE_ORGAN_COLOR', 'Ya tienes un órgano de ese color.');
@@ -318,6 +382,7 @@ function validateVirus(state: GameState, card: Card, target: PlayCardTarget): Va
 }
 
 function validateMedicine(
+  state: GameState,
   player: ServerPlayer,
   card: Card,
   target: PlayCardTarget,
@@ -325,11 +390,13 @@ function validateMedicine(
   if (target === null || !isSlotTarget(target)) {
     return fail('INVALID_TARGET', 'La medicina requiere un órgano objetivo.');
   }
-  if (target.targetPlayerId !== player.playerId) {
+  // SPEC §8.5.1: solo quien lleva `trickOrTreatCard` puede medicar órganos de otros jugadores.
+  if (target.targetPlayerId !== player.playerId && !hasTrickOrTreat(player)) {
     return fail('INVALID_TARGET', 'La medicina solo puede aplicarse en tu propio cuerpo.');
   }
-  const slot = findSlot(player, target.targetSlotId);
-  if (!slot) return fail('INVALID_TARGET', 'Órgano objetivo inexistente.');
+  const owner = findPlayer(state, target.targetPlayerId);
+  const slot = owner ? findSlot(owner, target.targetSlotId) : undefined;
+  if (!owner || !slot) return fail('INVALID_TARGET', 'Órgano objetivo inexistente.');
   if (isBionicSlot(slot)) {
     return fail('BIONIC_ORGAN_PROTECTED', 'El Órgano Biónico no puede recibir medicinas.');
   }
@@ -381,6 +448,23 @@ function validateTreatment(
       return target === null
         ? OK
         : fail('INVALID_TARGET', 'Horas Extra no requiere objetivo.');
+    case 'TRICK_OR_TREAT':
+      return validateTrickOrTreat(state, player, target);
+    case 'ALIEN_TRANSPLANT':
+      return validateAlienTransplant(state, target);
+    case 'FAILED_EXPERIMENT':
+      return validateFailedExperiment(state, player, target);
+    case 'BODY_SWAP':
+      return target !== null && isDirectionTarget(target)
+        ? OK
+        : fail('INVALID_TARGET', 'Cambio de Cuerpos requiere un sentido de rotación.');
+    case 'APPARITION':
+      if (target !== null) return fail('INVALID_TARGET', 'Aparición no requiere objetivo.');
+      return state.decks.discardPile.length > 0
+        ? OK
+        : fail('NO_DISCARD_CARD', 'No hay cartas en el descarte para recuperar.');
+    case 'COLOR_THIEF':
+      return validateColorThief(state, player, card, target);
     default:
       return fail('INVALID_TARGET', 'Tratamiento desconocido.');
   }
@@ -513,16 +597,133 @@ function validateMedicalError(
   return OK;
 }
 
+/** SPEC §8.5.1: coloca `TRICK_OR_TREAT` sobre un rival que aún no la tiene. */
+function validateTrickOrTreat(
+  state: GameState,
+  player: ServerPlayer,
+  target: PlayCardTarget,
+): ValidationResult {
+  if (target === null || !isPlayerTarget(target)) {
+    return fail('INVALID_TARGET', 'Truco o Trato requiere un jugador objetivo.');
+  }
+  if (target.targetPlayerId === player.playerId) {
+    return fail('SAME_PLAYER', 'Debes elegir a un rival.');
+  }
+  const rival = findPlayer(state, target.targetPlayerId);
+  if (!rival) return fail('PLAYER_NOT_FOUND', 'Jugador objetivo inexistente.');
+  if (hasTrickOrTreat(rival)) {
+    return fail('TRICK_OR_TREAT_ALREADY_PLACED', 'Ese jugador ya tiene Truco o Trato.');
+  }
+  return OK;
+}
+
+/** SPEC §8.5.2: como TRANSPLANT pero admite órganos IMMUNIZED. */
+function validateAlienTransplant(state: GameState, target: PlayCardTarget): ValidationResult {
+  if (target === null || !isAlienTransplantTarget(target)) {
+    return fail('INVALID_TARGET', 'El Trasplante Alienígena requiere dos órganos objetivo.');
+  }
+  if (target.sourcePlayerId === target.targetPlayerId) {
+    return fail('SAME_PLAYER', 'Los órganos deben pertenecer a jugadores distintos.');
+  }
+  const a = findPlayer(state, target.sourcePlayerId);
+  const b = findPlayer(state, target.targetPlayerId);
+  const slotA = a ? findSlot(a, target.sourceSlotId) : undefined;
+  const slotB = b ? findSlot(b, target.targetSlotId) : undefined;
+  if (!a || !b || !slotA || !slotB) {
+    return fail('INVALID_TARGET', 'Órgano objetivo inexistente.');
+  }
+  const bodyAAfter = a.body.filter((s) => s.slotId !== slotA.slotId);
+  const bodyBAfter = b.body.filter((s) => s.slotId !== slotB.slotId);
+  if (
+    hasOrganColor(bodyAAfter, slotB.organCard.color) ||
+    hasOrganColor(bodyBAfter, slotA.organCard.color)
+  ) {
+    return fail('DUPLICATE_ORGAN_COLOR', 'El intercambio dejaría un color duplicado.');
+  }
+  return OK;
+}
+
+/** SPEC §8.5.6: roba el órgano de un rival cuyo color coincide con el de la carta (incluso IMMUNIZED). */
+function validateColorThief(
+  state: GameState,
+  player: ServerPlayer,
+  card: Card,
+  target: PlayCardTarget,
+): ValidationResult {
+  if (target === null || !isSlotTarget(target)) {
+    return fail('INVALID_TARGET', 'Ladrones de Colores requiere un órgano objetivo.');
+  }
+  if (target.targetPlayerId === player.playerId) {
+    return fail('SAME_PLAYER', 'Debes robar un órgano a un rival.');
+  }
+  const rival = findPlayer(state, target.targetPlayerId);
+  const slot = rival ? findSlot(rival, target.targetSlotId) : undefined;
+  if (!rival || !slot) return fail('INVALID_TARGET', 'Órgano objetivo inexistente.');
+  if (slot.organCard.color !== card.color) {
+    return fail('INCOMPATIBLE_COLOR', 'El órgano no coincide con el color de la carta.');
+  }
+  if (hasOrganColor(player.body, slot.organCard.color)) {
+    return fail('DUPLICATE_ORGAN_COLOR', 'Ya tienes un órgano de ese color.');
+  }
+  return OK;
+}
+
+/**
+ * SPEC §8.5.3: sobre cualquier órgano INFECTED o VACCINATED. En modo `MEDICINE` sobre un órgano
+ * ajeno solo puede jugarlo quien lleva `trickOrTreatCard` (SPEC §8.5.1).
+ */
+function validateFailedExperiment(
+  state: GameState,
+  player: ServerPlayer,
+  target: PlayCardTarget,
+): ValidationResult {
+  if (target === null || !isSlotTarget(target)) {
+    return fail('INVALID_TARGET', 'Experimento Fallido requiere un órgano objetivo.');
+  }
+  const mode = target.experimentMode;
+  if (mode !== 'VIRUS' && mode !== 'MEDICINE') {
+    return fail('INVALID_TARGET', 'Experimento Fallido requiere un modo (VIRUS o MEDICINE).');
+  }
+  const owner = findPlayer(state, target.targetPlayerId);
+  const slot = owner ? findSlot(owner, target.targetSlotId) : undefined;
+  if (!owner || !slot) return fail('INVALID_TARGET', 'Órgano objetivo inexistente.');
+  if (slot.status !== 'INFECTED' && slot.status !== 'VACCINATED') {
+    return fail(
+      'EXPERIMENT_INVALID_STATE',
+      'Experimento Fallido solo sirve sobre órganos infectados o vacunados.',
+    );
+  }
+  if (mode === 'MEDICINE') {
+    if (owner.playerId !== player.playerId && !hasTrickOrTreat(player)) {
+      return fail('INVALID_TARGET', 'Como medicina solo puede aplicarse en tu propio cuerpo.');
+    }
+    if (hasEvolvedVirus(slot)) {
+      return fail(
+        'EVOLVED_VIRUS_RESISTANT',
+        'Un Virus Evolucionado no puede curarse con una medicina estándar.',
+      );
+    }
+  }
+  return OK;
+}
+
 // ---------------------------------------------------------------------------
 // Punto de entrada unificado
 // ---------------------------------------------------------------------------
 
-/** SPEC §7.5: END_TURN solo cierra POST_SECOND_OPINION u OVERTIME. */
+/** SPEC §7.5 y §8.5.5: END_TURN solo cierra POST_SECOND_OPINION, OVERTIME o POST_APPARITION. */
 export function validateEndTurn(state: GameState, playerId: string): ValidationResult {
   const turn = validateTurn(state, playerId);
   if (!turn.ok) return turn;
-  if (state.turnSubPhase !== 'POST_SECOND_OPINION' && state.turnSubPhase !== 'OVERTIME') {
-    return fail('INVALID_PHASE', 'Solo puedes terminar el turno durante Segunda Opinión u Horas Extra.');
+  if (
+    state.turnSubPhase !== 'POST_SECOND_OPINION' &&
+    state.turnSubPhase !== 'OVERTIME' &&
+    state.turnSubPhase !== 'POST_APPARITION'
+  ) {
+    return fail(
+      'INVALID_PHASE',
+      'Solo puedes terminar el turno durante Segunda Opinión, Horas Extra o Aparición.',
+    );
   }
   return OK;
 }

@@ -75,6 +75,7 @@ function mkState(specs: PlayerSpec[]): GameState {
     isConnected: s.isConnected ?? true,
     hand: s.hand ?? filler(3),
     body: s.body ?? [],
+    trickOrTreatCard: null,
   }));
   return {
     roomId: 'ROOM01',

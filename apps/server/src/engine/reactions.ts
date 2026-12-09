@@ -1,5 +1,5 @@
 import type { Card, GameState, PlayCardTarget, ServerPlayer } from '@virus/shared';
-import { involvedPlayerIds, validatePlayTarget } from './validators';
+import { involvedPlayerIds, isMutantCard, validatePlayTarget } from './validators';
 
 /**
  * Consultas puras del sistema reactivo de HAZMAT_SUIT (SPEC §7.5.4).
@@ -10,13 +10,17 @@ export function isHazmat(card: Card): boolean {
   return card.type === 'TREATMENT' && card.treatmentType === 'HAZMAT_SUIT';
 }
 
-/** Tratamientos dirigidos que pueden ser bloqueados y redirigidos (todos salvo LATEX_GLOVE). */
+/** Tratamientos dirigidos que pueden ser bloqueados y redirigidos (todos salvo LATEX_GLOVE y BODY_SWAP). */
 const TARGETED_TREATMENTS = new Set<string>([
   'ORGAN_THIEF',
   'TRANSPLANT',
   'CONTAGION',
   'MEDICAL_ERROR',
   'SECOND_OPINION',
+  'TRICK_OR_TREAT',
+  'ALIEN_TRANSPLANT',
+  'COLOR_THIEF',
+  'FAILED_EXPERIMENT',
 ]);
 
 export function isTargetedAttack(card: Card): boolean {
@@ -28,6 +32,16 @@ export function isLatexGlove(card: Card): boolean {
   return card.type === 'TREATMENT' && card.treatmentType === 'LATEX_GLOVE';
 }
 
+/** BODY_SWAP afecta a todos los rivales: quien se protege con HAZMAT_SUIT queda fuera de la rotación. */
+export function isBodySwap(card: Card): boolean {
+  return card.type === 'TREATMENT' && card.treatmentType === 'BODY_SWAP';
+}
+
+/** Cartas que afectan a todos los rivales y no se redirigen (LATEX_GLOVE y BODY_SWAP). */
+export function isGlobalEffect(card: Card): boolean {
+  return isLatexGlove(card) || isBodySwap(card);
+}
+
 /** Rivales afectados por la jugada (sin el atacante, sin duplicados, en orden de mesa). */
 export function affectedRivalIds(
   state: GameState,
@@ -35,7 +49,7 @@ export function affectedRivalIds(
   card: Card,
   target: PlayCardTarget,
 ): string[] {
-  if (isLatexGlove(card)) {
+  if (isGlobalEffect(card)) {
     return state.players.filter((p) => p.playerId !== attackerId).map((p) => p.playerId);
   }
   if (!isTargetedAttack(card)) return [];
@@ -66,11 +80,12 @@ function playersExcluding(state: GameState, excluded: readonly string[]): Server
 }
 
 /**
- * Enumera (en orden determinista de mesa) todos los objetivos válidos para `card` que no
- * involucren a `excludedPlayerIds`. Para VIRUS los órganos del propio atacante cuentan; para
- * TRANSPLANT vale cualquier par de jugadores distintos no excluidos (el atacante incluido).
+ * Enumera (en orden determinista de mesa) todos los objetivos válidos de `card` jugada por
+ * `attackerId` que no involucren a `excludedPlayerIds`. Los jugadores excluidos no se consideran
+ * candidatos (ni como dueños de órganos ni como parte de un par de trasplante). Las cartas sin
+ * objetivo (p. ej. `OVERTIME`) devuelven `[null]` si la jugada es legal.
  */
-export function enumerateRedirectTargets(
+function enumeratePlays(
   state: GameState,
   attackerId: string,
   card: Card,
@@ -83,41 +98,130 @@ export function enumerateRedirectTargets(
   const consider = (target: PlayCardTarget): void => {
     if (validatePlayTarget(state, attacker, card, target).ok) valid.push(target);
   };
-
-  if (card.type === 'VIRUS' || card.treatmentType === 'ORGAN_THIEF') {
-    for (const p of candidates) {
-      for (const s of p.body) consider({ targetPlayerId: p.playerId, targetSlotId: s.slotId });
-    }
-  } else if (card.treatmentType === 'MEDICAL_ERROR' || card.treatmentType === 'SECOND_OPINION') {
-    for (const p of candidates) consider({ targetPlayerId: p.playerId });
-  } else if (card.treatmentType === 'TRANSPLANT') {
+  const eachSlot = (
+    owners: readonly ServerPlayer[],
+    fn: (p: ServerPlayer, slotId: string) => void,
+  ): void => {
+    for (const p of owners) for (const s of p.body) fn(p, s.slotId);
+  };
+  const eachPair = (fn: (a: ServerPlayer, b: ServerPlayer) => void): void => {
     for (let i = 0; i < candidates.length; i++) {
       for (let j = i + 1; j < candidates.length; j++) {
-        const a = candidates[i] as ServerPlayer;
-        const b = candidates[j] as ServerPlayer;
-        for (const sa of a.body) {
-          for (const sb of b.body) {
-            consider({
-              firstPlayerId: a.playerId,
-              firstSlotId: sa.slotId,
-              secondPlayerId: b.playerId,
-              secondSlotId: sb.slotId,
-            });
-          }
-        }
+        fn(candidates[i] as ServerPlayer, candidates[j] as ServerPlayer);
       }
     }
-  } else if (card.treatmentType === 'CONTAGION') {
-    for (const from of attacker.body) {
-      for (const p of candidates) {
-        if (p.playerId === attackerId) continue;
-        for (const to of p.body) {
-          consider({
-            transfers: [{ fromSlotId: from.slotId, toPlayerId: p.playerId, toSlotId: to.slotId }],
-          });
+  };
+
+  if (card.type === 'ORGAN') {
+    if (isMutantCard(card)) {
+      eachSlot([attacker], (p, slotId) =>
+        consider({ targetPlayerId: p.playerId, targetSlotId: slotId }),
+      );
+    } else {
+      consider(null);
+    }
+  } else if (card.type === 'VIRUS') {
+    eachSlot(candidates, (p, slotId) =>
+      consider({ targetPlayerId: p.playerId, targetSlotId: slotId }),
+    );
+  } else if (card.type === 'MEDICINE') {
+    // Solo el portador de TRICK_OR_TREAT puede medicar órganos ajenos (validators.ts).
+    const owners = attacker.trickOrTreatCard ? candidates : [attacker];
+    eachSlot(owners, (p, slotId) => consider({ targetPlayerId: p.playerId, targetSlotId: slotId }));
+  } else {
+    switch (card.treatmentType) {
+      case 'ORGAN_THIEF':
+      case 'COLOR_THIEF':
+      case 'QUARANTINE':
+        eachSlot(candidates, (p, slotId) =>
+          consider({ targetPlayerId: p.playerId, targetSlotId: slotId }),
+        );
+        break;
+      case 'MEDICAL_ERROR':
+      case 'SECOND_OPINION':
+      case 'TRICK_OR_TREAT':
+        for (const p of candidates) consider({ targetPlayerId: p.playerId });
+        break;
+      case 'FAILED_EXPERIMENT':
+        eachSlot(candidates, (p, slotId) => {
+          consider({ targetPlayerId: p.playerId, targetSlotId: slotId, experimentMode: 'VIRUS' });
+          consider({ targetPlayerId: p.playerId, targetSlotId: slotId, experimentMode: 'MEDICINE' });
+        });
+        break;
+      case 'TRANSPLANT':
+        eachPair((a, b) => {
+          for (const sa of a.body) {
+            for (const sb of b.body) {
+              consider({
+                firstPlayerId: a.playerId,
+                firstSlotId: sa.slotId,
+                secondPlayerId: b.playerId,
+                secondSlotId: sb.slotId,
+              });
+            }
+          }
+        });
+        break;
+      case 'ALIEN_TRANSPLANT':
+        eachPair((a, b) => {
+          for (const sa of a.body) {
+            for (const sb of b.body) {
+              consider({
+                sourcePlayerId: a.playerId,
+                sourceSlotId: sa.slotId,
+                targetPlayerId: b.playerId,
+                targetSlotId: sb.slotId,
+              });
+            }
+          }
+        });
+        break;
+      case 'CONTAGION':
+        for (const from of attacker.body) {
+          for (const p of candidates) {
+            if (p.playerId === attackerId) continue;
+            for (const to of p.body) {
+              consider({
+                transfers: [{ fromSlotId: from.slotId, toPlayerId: p.playerId, toSlotId: to.slotId }],
+              });
+            }
+          }
         }
-      }
+        break;
+      case 'BODY_SWAP':
+        consider({ direction: 'CLOCKWISE' });
+        consider({ direction: 'COUNTER_CLOCKWISE' });
+        break;
+      case 'LATEX_GLOVE':
+      case 'OVERTIME':
+      case 'APPARITION':
+        consider(null);
+        break;
+      default:
+        // HAZMAT_SUIT (solo reacción) y tratamientos desconocidos: sin jugadas.
+        break;
     }
   }
   return valid;
+}
+
+/**
+ * Objetivos válidos para redirigir una carta bloqueada por HAZMAT_SUIT sin involucrar a
+ * `excludedPlayerIds` (SPEC §7.5.4). Orden determinista de mesa.
+ */
+export function enumerateRedirectTargets(
+  state: GameState,
+  attackerId: string,
+  card: Card,
+  excludedPlayerIds: readonly string[],
+): PlayCardTarget[] {
+  return enumeratePlays(state, attackerId, card, excludedPlayerIds);
+}
+
+/**
+ * ¿Tiene `card` (en la mano de `playerId`) al menos una jugada legal en el estado actual?
+ * Usado para decidir si `APPARITION` abre `POST_APPARITION` (SPEC §8.5.5).
+ */
+export function hasLegalPlay(state: GameState, playerId: string, card: Card): boolean {
+  return enumeratePlays(state, playerId, card, []).length > 0;
 }

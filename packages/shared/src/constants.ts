@@ -6,6 +6,13 @@ export const DECK_SIZE = 68;
 export const VIRUS_2_EXPANSION_SIZE = 33;
 /** Mazo base + VIRUS_2 (SPEC §7.1). */
 export const VIRUS_2_DECK_SIZE = DECK_SIZE + VIRUS_2_EXPANSION_SIZE;
+/** Cartas añadidas por la expansión HALLOWEEN (SPEC §8.3). */
+export const HALLOWEEN_EXPANSION_SIZE = 12;
+/** Mazo base + HALLOWEEN (SPEC §8.1). */
+export const HALLOWEEN_DECK_SIZE = DECK_SIZE + HALLOWEEN_EXPANSION_SIZE;
+/** Mazo base + VIRUS_2 + HALLOWEEN (SPEC §8.1). */
+export const VIRUS_2_HALLOWEEN_DECK_SIZE =
+  DECK_SIZE + VIRUS_2_EXPANSION_SIZE + HALLOWEEN_EXPANSION_SIZE;
 export const HAND_SIZE = 3;
 export const MAX_DISCARD_CARDS = 3;
 export const LATEX_GLOVE_REFILL = 3;
@@ -38,6 +45,7 @@ const COLOR_NAMES: Record<Exclude<CardColor, 'NONE'>, string> = {
   YELLOW: 'Amarillo',
   MULTICOLOR: 'Multicolor',
   BIONIC: 'Biónico',
+  ORANGE: 'Naranja',
 };
 
 const ORGAN_NAMES: Record<Exclude<CardColor, 'NONE'>, string> = {
@@ -47,6 +55,7 @@ const ORGAN_NAMES: Record<Exclude<CardColor, 'NONE'>, string> = {
   YELLOW: 'Hueso',
   MULTICOLOR: 'Órgano Comodín',
   BIONIC: 'Órgano Biónico',
+  ORANGE: 'Órgano Mutante',
 };
 
 export const TREATMENT_COMPOSITION: ReadonlyArray<{
@@ -73,10 +82,24 @@ export const VIRUS_2_TREATMENT_COMPOSITION: ReadonlyArray<{
     { treatmentType: 'QUARANTINE', name: 'Cuarentena', count: 4 },
   ];
 
+/** Tratamientos incoloros de la expansión HALLOWEEN (SPEC §8.3); COLOR_THIEF se añade por color. */
+export const HALLOWEEN_TREATMENT_COMPOSITION: ReadonlyArray<{
+  treatmentType: TreatmentType;
+  name: string;
+  count: number;
+}> = [
+    { treatmentType: 'TRICK_OR_TREAT', name: 'Truco o Trato', count: 1 },
+    { treatmentType: 'ALIEN_TRANSPLANT', name: 'Trasplante Alienígena', count: 2 },
+    { treatmentType: 'FAILED_EXPERIMENT', name: 'Experimento Fallido', count: 2 },
+    { treatmentType: 'BODY_SWAP', name: 'Cambio de Cuerpos', count: 1 },
+    { treatmentType: 'APPARITION', name: 'Aparición', count: 1 },
+  ];
+
 /**
  * Genera el mazo ordenado (sin barajar) con ids únicos.
  * - Sin expansiones: exactamente 68 cartas (todas `variant: 'NORMAL'`).
  * - Con `'VIRUS_2'`: añade las 33 cartas de la expansión (101 en total).
+ * - Con `'HALLOWEEN'`: añade las 12 cartas de la expansión (80 sola, 113 con `'VIRUS_2'`).
  * Determinista: el barajado (Fisher-Yates) es responsabilidad del motor.
  */
   export function createDeck(expansions: readonly ExpansionId[] = []): Card[] {
@@ -272,6 +295,57 @@ export const VIRUS_2_TREATMENT_COMPOSITION: ReadonlyArray<{
         throw new Error(
           `Deck invariant violated: expected ${VIRUS_2_DECK_SIZE}, got ${cards.length}`,
         );
+      }
+    }
+
+    if (expansions.includes('HALLOWEEN')) {
+      // ORGAN MUTANT: 1
+      push(
+        {
+          type: 'ORGAN',
+          color: 'ORANGE',
+          variant: 'MUTANT',
+          treatmentType: null,
+          name: ORGAN_NAMES.ORANGE,
+        },
+        'hw-organ-mutant',
+      );
+
+      // TREATMENT incoloro: 1 + 2 + 2 + 1 + 1 = 7
+      for (const t of HALLOWEEN_TREATMENT_COMPOSITION) {
+        for (let i = 0; i < t.count; i++) {
+          push(
+            {
+              type: 'TREATMENT',
+              color: 'NONE',
+              variant: 'NORMAL',
+              treatmentType: t.treatmentType,
+              name: t.name,
+            },
+            `hw-treatment-${t.treatmentType.toLowerCase()}`,
+          );
+        }
+      }
+
+      // COLOR_THIEF: 1 de cada color básico = 4
+      for (const color of BASE_COLORS) {
+        push(
+          {
+            type: 'TREATMENT',
+            color,
+            variant: 'NORMAL',
+            treatmentType: 'COLOR_THIEF',
+            name: `Ladrones de Colores ${COLOR_NAMES[color]}`,
+          },
+          `hw-treatment-color_thief-${color.toLowerCase()}`,
+        );
+      }
+
+      const expected = expansions.includes('VIRUS_2')
+        ? VIRUS_2_HALLOWEEN_DECK_SIZE
+        : HALLOWEEN_DECK_SIZE;
+      if (cards.length !== expected) {
+        throw new Error(`Deck invariant violated: expected ${expected}, got ${cards.length}`);
       }
     }
 

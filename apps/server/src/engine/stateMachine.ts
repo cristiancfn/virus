@@ -17,8 +17,14 @@ import {
 import { createShuffledDeck, defaultContext, drawCards } from './deck';
 import type { EngineContext } from './deck';
 import { applyDiscard, applyPlayCard, cloneState, drawForPlayer, refillHand } from './mutators';
-import { enumerateRedirectTargets, findHazmatDefenders, isHazmat, isLatexGlove } from './reactions';
-import { countHealthyOrgans, findPlayer, validateAction } from './validators';
+import {
+  enumerateRedirectTargets,
+  findHazmatDefenders,
+  hasLegalPlay,
+  isGlobalEffect,
+  isHazmat,
+} from './reactions';
+import { countHealthyOrgans, findPlayer, hasTrickOrTreat, validateAction } from './validators';
 import type { EngineError } from './validators';
 
 export type ActionResult =
@@ -108,6 +114,7 @@ export function createInitialGameState(
       isConnected: p.isConnected ?? true,
       hand: drawn.cards,
       body: [],
+      trickOrTreatCard: null,
     };
   });
 
@@ -142,17 +149,23 @@ export function createInitialGameState(
 
 /**
  * Paso 5. Devuelve el id del ganador (>= organsToWin órganos no infectados) o null.
- * Si varios cumplen a la vez (p. ej. tras un Error Médico), prioriza al jugador activo.
+ * Si varios cumplen a la vez (p. ej. tras un Error Médico o un Cambio de Cuerpos), se evalúa
+ * en orden de turno empezando por el jugador activo. Un jugador con `trickOrTreatCard` no
+ * puede ganar (SPEC §8.5.1).
  */
 export function findWinner(state: GameState): string | null {
-  const ordered = [...state.players].sort((a, b) =>
-    a.playerId === state.turnState.currentPlayerId
-      ? -1
-      : b.playerId === state.turnState.currentPlayerId
-        ? 1
-        : 0,
+  const { turnOrder, currentPlayerId } = state.turnState;
+  const start = Math.max(0, turnOrder.indexOf(currentPlayerId));
+  const orderedIds = turnOrder.map((_, i) => turnOrder[(start + i) % turnOrder.length] as string);
+  const ordered = [
+    ...orderedIds
+      .map((id) => state.players.find((p) => p.playerId === id))
+      .filter((p): p is ServerPlayer => !!p),
+    ...state.players.filter((p) => !turnOrder.includes(p.playerId)),
+  ];
+  const winner = ordered.find(
+    (p) => !hasTrickOrTreat(p) && countHealthyOrgans(p) >= state.config.organsToWin,
   );
-  const winner = ordered.find((p) => countHealthyOrgans(p) >= state.config.organsToWin);
   return winner ? winner.playerId : null;
 }
 
@@ -171,6 +184,7 @@ export function advanceTurn(state: GameState, ctx: EngineContext = defaultContex
   delete next.pendingReaction;
   delete next.pendingRedirect;
   delete next.resumeSubPhase;
+  delete next.apparitionCardId;
 
   for (let i = 0; i < order.length; i++) {
     const idx = order.indexOf(next.turnState.currentPlayerId);
@@ -199,8 +213,10 @@ export function advanceTurn(state: GameState, ctx: EngineContext = defaultContex
 
 function collectTargets(target: PlayCardTarget): string[] | undefined {
   if (target === null) return undefined;
+  if ('direction' in target) return undefined;
   if ('transfers' in target) return target.transfers.map((t) => t.toPlayerId);
   if ('firstPlayerId' in target) return [target.firstPlayerId, target.secondPlayerId];
+  if ('sourcePlayerId' in target) return [target.sourcePlayerId, target.targetPlayerId];
   return [target.targetPlayerId];
 }
 
@@ -265,7 +281,8 @@ function leaveRedirect(state: GameState): void {
  * - `OVERTIME` (carta): activa/amplía la sub-fase `OVERTIME` (sin robar). Con mano vacía cierra.
  * - Dentro de `OVERTIME`: descuenta una jugada; sin jugadas o sin cartas cierra el turno.
  * - `SECOND_OPINION` (con efecto): abre `POST_SECOND_OPINION` si quedan cartas en mano.
- * - Cualquier otra jugada (o `POST_SECOND_OPINION`): repone a 3 y avanza el turno.
+ * - `APPARITION` (con efecto): abre `POST_APPARITION` si la carta recuperada tiene una jugada legal.
+ * - Cualquier otra jugada (o `POST_SECOND_OPINION` / `POST_APPARITION`): repone a 3 y avanza el turno.
  * `effectApplied === false` indica una jugada anulada (sin efecto): se trata como jugada común.
  */
 function concludePlay(
@@ -283,9 +300,16 @@ function concludePlay(
   const actor = requirePlayer(next, actorId);
   const prevPhase = next.turnSubPhase;
   const prevRemaining = next.remainingPlays ?? 0;
+  // `apparitionCardId` solo sobrevive si esta jugada (re)abre POST_APPARITION.
+  const recoveredId =
+    effectApplied && card.treatmentType === 'APPARITION' ? next.apparitionCardId : undefined;
+  delete next.apparitionCardId;
 
   /** El turno sigue abierto: solo se comprueba la victoria inmediata. */
-  const keepOpen = (phase: 'OVERTIME' | 'POST_SECOND_OPINION', remaining: number): GameState => {
+  const keepOpen = (
+    phase: 'OVERTIME' | 'POST_SECOND_OPINION' | 'POST_APPARITION',
+    remaining: number,
+  ): GameState => {
     const winnerId = findWinner(next);
     if (winnerId) {
       next.winnerId = winnerId;
@@ -294,6 +318,7 @@ function concludePlay(
     }
     next.turnSubPhase = phase;
     next.remainingPlays = remaining;
+    if (phase === 'POST_APPARITION' && recoveredId) next.apparitionCardId = recoveredId;
     return next;
   };
 
@@ -311,6 +336,16 @@ function concludePlay(
   if (effectApplied && card.treatmentType === 'SECOND_OPINION' && prevPhase !== 'POST_SECOND_OPINION') {
     return actor.hand.length >= 1
       ? keepOpen('POST_SECOND_OPINION', 1)
+      : closeTurn(next, actorId, log, ctx);
+  }
+
+  if (
+    recoveredId &&
+    (prevPhase === undefined || prevPhase === 'POST_APPARITION')
+  ) {
+    const recovered = actor.hand.find((c) => c.id === recoveredId);
+    return recovered && hasLegalPlay(next, actorId, recovered)
+      ? keepOpen('POST_APPARITION', 1)
       : closeTurn(next, actorId, log, ctx);
   }
 
@@ -465,14 +500,19 @@ function resolvePendingReaction(state: GameState, ctx: EngineContext): GameState
   requirePlayer(next, attackerId).hand.push(attackCard);
 
   if (blockers.length === 0) return executePlay(next, attackerId, attackCard, target, ctx);
-  if (isLatexGlove(attackCard)) {
+  if (isGlobalEffect(attackCard)) {
+    // LATEX_GLOVE / BODY_SWAP: los defensores protegidos quedan fuera del efecto (sin redirección).
     return executePlay(next, attackerId, attackCard, target, ctx, { protectedPlayerIds: blockers });
   }
 
   const candidates = enumerateRedirectTargets(next, attackerId, attackCard, blockers);
   if (candidates.length === 0) return annulPlay(next, attackerId, attackCard, target, ctx);
 
-  if (next.turnSubPhase === 'OVERTIME' || next.turnSubPhase === 'POST_SECOND_OPINION') {
+  if (
+    next.turnSubPhase === 'OVERTIME' ||
+    next.turnSubPhase === 'POST_SECOND_OPINION' ||
+    next.turnSubPhase === 'POST_APPARITION'
+  ) {
     next.resumeSubPhase = next.turnSubPhase;
   }
   next.turnSubPhase = 'MUST_REDIRECT';
@@ -562,7 +602,7 @@ function autoRedirect(state: GameState, ctx: EngineContext): GameState {
 /**
  * Auto-Pass por timeout (SPEC §6) y `game:force_skip`:
  * - `MUST_REDIRECT`: redirige automáticamente al primer objetivo válido (o descarta la carta).
- * - `POST_SECOND_OPINION` / `OVERTIME`: cierra el turno reponiendo a 3 (equivale a `END_TURN`).
+ * - `POST_SECOND_OPINION` / `OVERTIME` / `POST_APPARITION`: cierra el turno reponiendo a 3 (equivale a `END_TURN`).
  * - Turno normal: descarta hand[0], roba hasta 3 y avanza el turno.
  */
 export function autoPass(state: GameState, ctx: EngineContext = defaultContext): ActionResult {
@@ -577,7 +617,11 @@ export function autoPass(state: GameState, ctx: EngineContext = defaultContext):
   const timestamp = new Date(now).toISOString();
 
   if (state.turnSubPhase === 'MUST_REDIRECT') return { ok: true, state: autoRedirect(state, ctx) };
-  if (state.turnSubPhase === 'POST_SECOND_OPINION' || state.turnSubPhase === 'OVERTIME') {
+  if (
+    state.turnSubPhase === 'POST_SECOND_OPINION' ||
+    state.turnSubPhase === 'OVERTIME' ||
+    state.turnSubPhase === 'POST_APPARITION'
+  ) {
     const log: ActionLog = { actorId, actionType: 'AUTO_PASS', timestamp };
     return { ok: true, state: closeTurn(cloneState(state), actorId, log, ctx) };
   }

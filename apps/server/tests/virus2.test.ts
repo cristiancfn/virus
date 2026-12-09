@@ -85,6 +85,7 @@ function mkState(specs: PlayerSpec[], opts: { drawPile?: Card[]; discardPile?: C
     isConnected: true,
     hand: s.hand ?? filler(3),
     body: s.body ?? [],
+    trickOrTreatCard: null,
   }));
   const state: GameState = {
     roomId: 'ROOM01',
@@ -161,8 +162,8 @@ describe('createDeck con expansiones', () => {
       expect(deck.every((c) => c.variant === 'NORMAL')).toBe(true);
       expect(deck.some((c) => c.color === 'BIONIC')).toBe(false);
     }
-    // HALLOWEEN aún no aporta cartas.
-    expect(createDeck(['HALLOWEEN'])).toHaveLength(68);
+    // HALLOWEEN aporta 12 cartas (SPEC §8.1).
+    expect(createDeck(['HALLOWEEN'])).toHaveLength(80);
   });
 
   describe('con VIRUS_2', () => {

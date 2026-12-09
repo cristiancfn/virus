@@ -79,6 +79,7 @@ export function buildClientState(
       isConnected: p.isConnected,
       handCount: p.hand.length,
       body: structuredClone(p.body),
+      trickOrTreatCard: p.trickOrTreatCard ? structuredClone(p.trickOrTreatCard) : null,
     }));
 
   const { discardPile, drawPile } = gameState.decks;
@@ -112,6 +113,7 @@ export function buildClientState(
       isHost: viewer.isHost,
       hand: structuredClone(viewer.hand),
       body: structuredClone(viewer.body),
+      trickOrTreatCard: viewer.trickOrTreatCard ? structuredClone(viewer.trickOrTreatCard) : null,
     },
     opponents,
     winnerId: gameState.winnerId,
@@ -122,5 +124,6 @@ export function buildClientState(
       ? { pendingReaction: buildPendingReactionView(gameState, viewerPlayerId) }
       : {}),
     ...(gameState.pendingRedirect ? { pendingRedirect: structuredClone(gameState.pendingRedirect) } : {}),
+    ...(gameState.apparitionCardId ? { apparitionCardId: gameState.apparitionCardId } : {}),
   };
 }

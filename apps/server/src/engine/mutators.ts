@@ -6,7 +6,10 @@ import {
   computeOrganStatus,
   findPlayer,
   findSlot,
+  isAlienTransplantTarget,
   isContagionTarget,
+  isDirectionTarget,
+  isMutantCard,
   isPlayerTarget,
   isSlotTarget,
   isTransplantTarget,
@@ -46,6 +49,16 @@ function badTarget(what: string): never {
   throw new Error(`Invariant: invalid target for ${what}`);
 }
 
+/**
+ * TRICK_OR_TREAT (SPEC §8.5.1): si quien juega una carta que cura, vacuna o inmuniza lleva
+ * `trickOrTreatCard` y el órgano pertenece a otro jugador, la carta se transfiere a ese jugador.
+ */
+function transferTrickOrTreat(actor: ServerPlayer, owner: ServerPlayer): void {
+  if (owner.playerId === actor.playerId || !actor.trickOrTreatCard) return;
+  owner.trickOrTreatCard = actor.trickOrTreatCard;
+  actor.trickOrTreatCard = null;
+}
+
 // ---------------------------------------------------------------------------
 // Jugadas
 // ---------------------------------------------------------------------------
@@ -61,6 +74,34 @@ export function playOrgan(state: GameState, playerId: string, cardId: string): G
     modifiers: [],
     status: 'HEALTHY',
   });
+  return next;
+}
+
+/**
+ * MUTANT (SPEC §8.4): descarta un órgano propio con todos sus modificadores y el Órgano Mutante
+ * ocupa su lugar en estado HEALTHY.
+ */
+export function playMutant(
+  state: GameState,
+  playerId: string,
+  cardId: string,
+  target: PlayCardTarget,
+): GameState {
+  if (!target || !isSlotTarget(target)) badTarget('MUTANT');
+  const next = cloneState(state);
+  const player = requirePlayer(next, playerId);
+  const card = takeFromHand(player, cardId);
+  const idx = player.body.findIndex((s) => s.slotId === target.targetSlotId);
+  const old = player.body[idx];
+  if (idx === -1 || !old) badTarget('MUTANT');
+
+  next.decks.discardPile.push(old.organCard, ...old.modifiers);
+  player.body[idx] = {
+    slotId: `slot-${card.id}`,
+    organCard: card,
+    modifiers: [],
+    status: 'HEALTHY',
+  };
   return next;
 }
 
@@ -98,7 +139,7 @@ export function playVirus(
   return next;
 }
 
-/** SPEC §4.2.2: aplicar MEDICINA en el cuerpo propio. */
+/** SPEC §4.2.2: aplicar MEDICINA (cuerpo propio; ajeno si el jugador lleva `trickOrTreatCard`). */
 export function playMedicine(
   state: GameState,
   playerId: string,
@@ -109,7 +150,8 @@ export function playMedicine(
   const next = cloneState(state);
   const actor = requirePlayer(next, playerId);
   const medicine = takeFromHand(actor, cardId);
-  const slot = requireSlot(actor, target.targetSlotId);
+  const owner = requirePlayer(next, target.targetPlayerId);
+  const slot = requireSlot(owner, target.targetSlotId);
 
   switch (slot.status) {
     case 'HEALTHY':
@@ -125,6 +167,7 @@ export function playMedicine(
     case 'IMMUNIZED':
       throw new Error('Invariant: cannot medicate an immunized organ');
   }
+  transferTrickOrTreat(actor, owner);
   return next;
 }
 
@@ -273,6 +316,8 @@ export function playQuarantine(
 
   next.decks.quarantinePile.push(virus);
   next.decks.discardPile.push(card);
+  // SPEC §8.5.1: curar un órgano ajeno con `trickOrTreatCard` traspasa la carta.
+  transferTrickOrTreat(actor, owner);
   return next;
 }
 
@@ -308,6 +353,152 @@ export function playOvertime(state: GameState, playerId: string, cardId: string)
   return next;
 }
 
+/** TRICK_OR_TREAT (SPEC §8.5.1): la carta queda sobre el cuerpo del rival (no va al descarte). */
+export function playTrickOrTreat(
+  state: GameState,
+  playerId: string,
+  cardId: string,
+  target: PlayCardTarget,
+): GameState {
+  if (!target || !isPlayerTarget(target)) badTarget('TRICK_OR_TREAT');
+  const next = cloneState(state);
+  const actor = requirePlayer(next, playerId);
+  const card = takeFromHand(actor, cardId);
+  requirePlayer(next, target.targetPlayerId).trickOrTreatCard = card;
+  return next;
+}
+
+/** ALIEN_TRANSPLANT (SPEC §8.5.2): intercambia dos órganos (también IMMUNIZED) con sus modificadores. */
+export function playAlienTransplant(
+  state: GameState,
+  playerId: string,
+  cardId: string,
+  target: PlayCardTarget,
+): GameState {
+  if (!target || !isAlienTransplantTarget(target)) badTarget('ALIEN_TRANSPLANT');
+  const next = cloneState(state);
+  const actor = requirePlayer(next, playerId);
+  const card = takeFromHand(actor, cardId);
+
+  const a = requirePlayer(next, target.sourcePlayerId);
+  const b = requirePlayer(next, target.targetPlayerId);
+  const idxA = a.body.findIndex((s) => s.slotId === target.sourceSlotId);
+  const idxB = b.body.findIndex((s) => s.slotId === target.targetSlotId);
+  const slotA = a.body[idxA];
+  const slotB = b.body[idxB];
+  if (!slotA || !slotB) badTarget('ALIEN_TRANSPLANT');
+  a.body[idxA] = slotB;
+  b.body[idxB] = slotA;
+
+  next.decks.discardPile.push(card);
+  return next;
+}
+
+/** COLOR_THIEF (SPEC §8.5.6): traslada el órgano rival (también IMMUNIZED) al cuerpo propio. */
+export function playColorThief(
+  state: GameState,
+  playerId: string,
+  cardId: string,
+  target: PlayCardTarget,
+): GameState {
+  return playOrganThief(state, playerId, cardId, target);
+}
+
+/**
+ * FAILED_EXPERIMENT (SPEC §8.5.3). Sobre INFECTED / VACCINATED:
+ * - VIRUS: extirpa el órgano infectado o destruye la vacuna.
+ * - MEDICINE: cura un virus NORMAL o inmuniza el órgano vacunado (la carta queda en `modifiers`).
+ */
+export function playFailedExperiment(
+  state: GameState,
+  playerId: string,
+  cardId: string,
+  target: PlayCardTarget,
+): GameState {
+  if (!target || !isSlotTarget(target) || !target.experimentMode) badTarget('FAILED_EXPERIMENT');
+  const next = cloneState(state);
+  const actor = requirePlayer(next, playerId);
+  const card = takeFromHand(actor, cardId);
+  const owner = requirePlayer(next, target.targetPlayerId);
+  const slot = requireSlot(owner, target.targetSlotId);
+  const mode = target.experimentMode;
+
+  if (slot.status === 'INFECTED') {
+    if (mode === 'VIRUS') {
+      next.decks.discardPile.push(slot.organCard, ...slot.modifiers, card);
+      owner.body = owner.body.filter((s) => s.slotId !== slot.slotId);
+    } else {
+      next.decks.discardPile.push(...slot.modifiers, card);
+      slot.modifiers = [];
+      slot.status = 'HEALTHY';
+    }
+  } else if (slot.status === 'VACCINATED') {
+    if (mode === 'VIRUS') {
+      next.decks.discardPile.push(...slot.modifiers, card);
+      slot.modifiers = [];
+      slot.status = 'HEALTHY';
+    } else {
+      slot.modifiers.push(card);
+      slot.status = computeOrganStatus(slot.modifiers);
+    }
+  } else {
+    badTarget('FAILED_EXPERIMENT');
+  }
+
+  if (mode === 'MEDICINE') transferTrickOrTreat(actor, owner);
+  return next;
+}
+
+/**
+ * BODY_SWAP (SPEC §8.5.4): rota `body` y `trickOrTreatCard` entre los jugadores no protegidos en el
+ * sentido elegido sobre `turnOrder` (CLOCKWISE: el cuerpo del índice i pasa al i+1). Con menos de 2
+ * participantes la carta se descarta sin efecto.
+ */
+export function playBodySwap(
+  state: GameState,
+  playerId: string,
+  cardId: string,
+  target: PlayCardTarget,
+  protectedPlayerIds: readonly string[] = [],
+): GameState {
+  if (!target || !isDirectionTarget(target)) badTarget('BODY_SWAP');
+  const next = cloneState(state);
+  const actor = requirePlayer(next, playerId);
+  const card = takeFromHand(actor, cardId);
+  next.decks.discardPile.push(card);
+
+  const participants = next.turnState.turnOrder
+    .filter((id) => !protectedPlayerIds.includes(id))
+    .map((id) => requirePlayer(next, id));
+  const n = participants.length;
+  if (n < 2) return next;
+
+  const shift = target.direction === 'CLOCKWISE' ? 1 : -1;
+  const snapshot = participants.map((p) => ({ body: p.body, toT: p.trickOrTreatCard ?? null }));
+  snapshot.forEach((entry, i) => {
+    const dest = participants[(i + shift + n) % n] as ServerPlayer;
+    dest.body = entry.body;
+    dest.trickOrTreatCard = entry.toT;
+  });
+  return next;
+}
+
+/**
+ * APPARITION (SPEC §8.5.5): recupera la última carta del descarte y deja APPARITION en su lugar.
+ * Registra `apparitionCardId`; el flujo del turno decide si abre `POST_APPARITION`.
+ */
+export function playApparition(state: GameState, playerId: string, cardId: string): GameState {
+  const next = cloneState(state);
+  const actor = requirePlayer(next, playerId);
+  const card = takeFromHand(actor, cardId);
+  const recovered = next.decks.discardPile.pop();
+  if (!recovered) throw new Error('Invariant: APPARITION requires a non-empty discard pile');
+  next.decks.discardPile.push(card);
+  actor.hand.push(recovered);
+  next.apparitionCardId = recovered.id;
+  return next;
+}
+
 /** Despacha PLAY_CARD según el tipo de carta (pasos 3 del pipeline, sin robo). */
 export function applyPlayCard(
   state: GameState,
@@ -321,7 +512,9 @@ export function applyPlayCard(
 
   switch (card.type) {
     case 'ORGAN':
-      return playOrgan(state, playerId, cardId);
+      return isMutantCard(card)
+        ? playMutant(state, playerId, cardId, target)
+        : playOrgan(state, playerId, cardId);
     case 'VIRUS':
       return playVirus(state, playerId, cardId, target);
     case 'MEDICINE':
@@ -344,6 +537,18 @@ export function applyPlayCard(
           return playSecondOpinion(state, playerId, cardId, target);
         case 'OVERTIME':
           return playOvertime(state, playerId, cardId);
+        case 'TRICK_OR_TREAT':
+          return playTrickOrTreat(state, playerId, cardId, target);
+        case 'ALIEN_TRANSPLANT':
+          return playAlienTransplant(state, playerId, cardId, target);
+        case 'FAILED_EXPERIMENT':
+          return playFailedExperiment(state, playerId, cardId, target);
+        case 'BODY_SWAP':
+          return playBodySwap(state, playerId, cardId, target, options.protectedPlayerIds);
+        case 'APPARITION':
+          return playApparition(state, playerId, cardId);
+        case 'COLOR_THIEF':
+          return playColorThief(state, playerId, cardId, target);
         default:
           throw new Error('Invariant: unknown treatment');
       }

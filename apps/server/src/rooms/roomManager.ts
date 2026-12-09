@@ -167,6 +167,7 @@ export class RoomManager {
       isConnected: true,
       hand: [],
       body: [],
+      trickOrTreatCard: null,
     };
   }
 

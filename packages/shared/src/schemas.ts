@@ -19,7 +19,13 @@ export const nicknameSchema = z.string().trim().min(1).max(20);
 
 export const cardTypeSchema = z.enum(['ORGAN', 'VIRUS', 'MEDICINE', 'TREATMENT']);
 export const expansionIdSchema = z.enum(['VIRUS_2', 'HALLOWEEN']);
-export const cardVariantSchema = z.enum(['NORMAL', 'EVOLVED', 'EXPERIMENTAL', 'BIONIC']);
+export const cardVariantSchema = z.enum([
+  'NORMAL',
+  'EVOLVED',
+  'EXPERIMENTAL',
+  'BIONIC',
+  'MUTANT',
+]);
 export const cardColorSchema = z.enum([
   'RED',
   'GREEN',
@@ -27,6 +33,7 @@ export const cardColorSchema = z.enum([
   'YELLOW',
   'MULTICOLOR',
   'BIONIC',
+  'ORANGE',
   'NONE',
 ]);
 export const treatmentTypeSchema = z.enum([
@@ -39,6 +46,12 @@ export const treatmentTypeSchema = z.enum([
   'SECOND_OPINION',
   'OVERTIME',
   'QUARANTINE',
+  'TRICK_OR_TREAT',
+  'ALIEN_TRANSPLANT',
+  'FAILED_EXPERIMENT',
+  'BODY_SWAP',
+  'APPARITION',
+  'COLOR_THIEF',
 ]);
 export const organStatusSchema = z.enum(['HEALTHY', 'INFECTED', 'VACCINATED', 'IMMUNIZED']);
 export const roomStatusSchema = z.enum(['WAITING', 'IN_PROGRESS', 'FINISHED', 'ABANDONED']);
@@ -99,9 +112,30 @@ export const gameRematchPayloadSchema = z.object({ roomId: roomIdSchema }).stric
 
 // ---------- game:action ----------
 
+export const experimentModeSchema = z.enum(['VIRUS', 'MEDICINE']);
+export const swapDirectionSchema = z.enum(['CLOCKWISE', 'COUNTER_CLOCKWISE']);
+
+/** Objetivo de un órgano; `experimentMode` solo aplica a FAILED_EXPERIMENT (SPEC §8.5.3). */
 const slotTargetSchema = z
-  .object({ targetPlayerId: nonEmpty, targetSlotId: nonEmpty })
+  .object({
+    targetPlayerId: nonEmpty,
+    targetSlotId: nonEmpty,
+    experimentMode: experimentModeSchema.optional(),
+  })
   .strict();
+
+/** ALIEN_TRANSPLANT (SPEC §8.5.2). */
+const alienTransplantTargetSchema = z
+  .object({
+    sourcePlayerId: nonEmpty,
+    sourceSlotId: nonEmpty,
+    targetPlayerId: nonEmpty,
+    targetSlotId: nonEmpty,
+  })
+  .strict();
+
+/** BODY_SWAP (SPEC §8.5.4). */
+const bodySwapTargetSchema = z.object({ direction: swapDirectionSchema }).strict();
 
 const transplantTargetSchema = z
   .object({
@@ -129,6 +163,8 @@ const playerTargetSchema = z.object({ targetPlayerId: nonEmpty }).strict();
 export const playCardTargetSchema = z.union([
   z.null(),
   slotTargetSchema,
+  alienTransplantTargetSchema,
+  bodySwapTargetSchema,
   transplantTargetSchema,
   contagionTargetSchema,
   playerTargetSchema,

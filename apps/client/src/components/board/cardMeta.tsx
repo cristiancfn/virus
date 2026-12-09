@@ -110,6 +110,15 @@ export const COLOR_STYLES: Record<CardColor, ColorStyle> = {
     chip: 'bg-cyan-400/20 text-cyan-100 border-cyan-300/50',
     glow: 'hsl(187 95% 62% / 0.6)',
   },
+  ORANGE: {
+    label: 'Naranja',
+    organName: 'Mutante',
+    Icon: Biohazard,
+    face: 'border-orange-400/70 bg-linear-to-br from-orange-500/45 via-orange-900/60 to-ink-950',
+    text: 'text-orange-300',
+    chip: 'bg-orange-500/20 text-orange-200 border-orange-400/40',
+    glow: 'hsl(28 95% 58% / 0.55)',
+  },
   NONE: {
     label: 'Tratamiento',
     organName: 'Tratamiento',
@@ -128,6 +137,7 @@ export const ORGAN_FULL_NAMES: Record<Exclude<CardColor, 'NONE'>, string> = {
   YELLOW: 'Hueso',
   MULTICOLOR: 'Órgano Comodín',
   BIONIC: 'Órgano Biónico',
+  ORANGE: 'Órgano Mutante',
 };
 
 // ---------------------------------------------------------------------------
@@ -167,6 +177,13 @@ export const VARIANT_META: Record<Exclude<CardVariant, 'NORMAL'>, VariantMeta> =
     Icon: FlaskConical,
     badge: 'bg-amber-300/20 text-amber-100 border-amber-200/60',
     ring: 'outline-2 -outline-offset-3 outline outline-amber-200/80',
+  },
+  MUTANT: {
+    label: 'Órgano Mutante (Solo cartas multicolor)',
+    short: 'Mutante',
+    Icon: Biohazard,
+    badge: 'bg-orange-400/20 text-orange-100 border-orange-300/60',
+    ring: 'outline-2 -outline-offset-3 outline outline-orange-300/70',
   },
 };
 
@@ -245,6 +262,36 @@ export const TREATMENT_META: Record<
     name: 'Cuarentena',
     description: 'Retira de un órgano infectado su virus y lo saca del juego.',
     Icon: Siren,
+  },
+  TRICK_OR_TREAT: {
+    name: 'Truco o Trato',
+    description: 'Pónsela a un rival: no puede ganar hasta pasarla curando a otro.',
+    Icon: Skull,
+  },
+  ALIEN_TRANSPLANT: {
+    name: 'Trasplante Alienígena',
+    description: 'Intercambia dos órganos, incluso inmunizados.',
+    Icon: ArrowLeftRight,
+  },
+  FAILED_EXPERIMENT: {
+    name: 'Experimento Fallido',
+    description: 'Como virus o medicina sobre un órgano infectado o vacunado.',
+    Icon: FlaskConical,
+  },
+  BODY_SWAP: {
+    name: 'Cambio de Cuerpos',
+    description: 'Todos los cuerpos rotan hacia un lado.',
+    Icon: Shuffle,
+  },
+  APPARITION: {
+    name: 'Aparición',
+    description: 'Recupera la última carta del descarte.',
+    Icon: Sparkles,
+  },
+  COLOR_THIEF: {
+    name: 'Ladrones de Colores',
+    description: 'Roba el órgano rival de este color, incluso inmunizado.',
+    Icon: Crosshair,
   },
 };
 
