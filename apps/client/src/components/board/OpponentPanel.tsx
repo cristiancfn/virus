@@ -4,6 +4,7 @@ import type { OrganSlot, PublicOpponentDTO } from '@virus/shared';
 import { CardView } from './CardView';
 import { OrganSlotView } from './OrganSlotView';
 import type { SlotHighlight } from './OrganSlotView';
+import { TrickOrTreatBadge } from './TrickOrTreatBadge';
 import { countWinningOrgans } from './cardMeta';
 
 interface OpponentPanelProps {
@@ -62,6 +63,7 @@ export function OpponentPanel({
         )}
         <h3 className="truncate text-sm font-bold text-white">{opponent.nickname}</h3>
         {opponent.isHost && <Crown size={14} className="text-amber-300" aria-label="Host" />}
+        {opponent.trickOrTreatCard && <TrickOrTreatBadge whose="rival" />}
         {isCurrentTurn && (
           <span className="rounded-full bg-toxic-400/20 px-2 py-0.5 text-[10px] font-bold uppercase text-toxic-400">
             Su turno

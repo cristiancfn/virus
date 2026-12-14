@@ -669,12 +669,12 @@ function validateColorThief(
 }
 
 /**
- * SPEC §8.5.3: sobre cualquier órgano INFECTED o VACCINATED. En modo `MEDICINE` sobre un órgano
- * ajeno solo puede jugarlo quien lleva `trickOrTreatCard` (SPEC §8.5.1).
+ * SPEC §8.5.3: sobre cualquier órgano INFECTED o VACCINATED (propio o rival). En modo `MEDICINE`
+ * no exige `trickOrTreatCard`; solo se rechaza un Virus Evolucionado.
  */
 function validateFailedExperiment(
   state: GameState,
-  player: ServerPlayer,
+  _player: ServerPlayer,
   target: PlayCardTarget,
 ): ValidationResult {
   if (target === null || !isSlotTarget(target)) {
@@ -693,16 +693,11 @@ function validateFailedExperiment(
       'Experimento Fallido solo sirve sobre órganos infectados o vacunados.',
     );
   }
-  if (mode === 'MEDICINE') {
-    if (owner.playerId !== player.playerId && !hasTrickOrTreat(player)) {
-      return fail('INVALID_TARGET', 'Como medicina solo puede aplicarse en tu propio cuerpo.');
-    }
-    if (hasEvolvedVirus(slot)) {
-      return fail(
-        'EVOLVED_VIRUS_RESISTANT',
-        'Un Virus Evolucionado no puede curarse con una medicina estándar.',
-      );
-    }
+  if (mode === 'MEDICINE' && hasEvolvedVirus(slot)) {
+    return fail(
+      'EVOLVED_VIRUS_RESISTANT',
+      'Un Virus Evolucionado no puede curarse con una medicina estándar.',
+    );
   }
   return OK;
 }

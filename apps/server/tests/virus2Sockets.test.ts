@@ -155,25 +155,28 @@ function playCard(game: Game, seat: Seat, card: Card, target: PlayCardTarget = n
     payload: { cardId: card.id, target },
   });
 }
-const discardCard = (game: Game, seat: Seat, card: Card): void =>
+const discardCard = (game: Game, seat: Seat, card: Card): void => {
   seat.client.emit('game:action', {
     roomId: game.roomId,
     playerId: seat.info.playerId,
     actionType: 'DISCARD',
     payload: { cardIds: [card.id] },
   });
-const endTurn = (game: Game, seat: Seat): void =>
+};
+const endTurn = (game: Game, seat: Seat): void => {
   seat.client.emit('game:action', {
     roomId: game.roomId,
     playerId: seat.info.playerId,
     actionType: 'END_TURN',
   });
-const react = (game: Game, seat: Seat, useHazmat: boolean, cardId?: string): void =>
+};
+const react = (game: Game, seat: Seat, useHazmat: boolean, cardId?: string): void => {
   seat.client.emit('game:reaction', {
     roomId: game.roomId,
     useHazmat,
     ...(cardId ? { cardId } : {}),
   });
+};
 
 // ---------------------------------------------------------------------------
 // SECOND_OPINION

@@ -1,9 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Bug, Check, Crosshair, ShieldAlert, X } from 'lucide-react';
-import type { ClientGameStateDTO } from '@virus/shared';
+import { ArrowLeft, ArrowRight, Biohazard, Bug, Check, Crosshair, ShieldAlert, Syringe, X } from 'lucide-react';
+import type { ClientGameStateDTO, ExperimentMode, SwapDirection } from '@virus/shared';
 import type { Interaction } from './interaction';
 import { bodyOf, promptFor } from './interaction';
-import { nicknameOf } from './cardMeta';
+import { isEvolvedInfected, nicknameOf } from './cardMeta';
 
 interface ActionPromptProps {
   interaction: Interaction;
@@ -13,9 +13,13 @@ interface ActionPromptProps {
   onCancel: () => void;
   onConfirmContagion: () => void;
   onRemoveTransfer: (index: number) => void;
+  /** FAILED_EXPERIMENT: modo elegido sobre el órgano objetivo. */
+  onChooseExperimentMode: (mode: ExperimentMode) => void;
+  /** BODY_SWAP: sentido de rotación elegido. */
+  onChooseSwapDirection: (direction: SwapDirection) => void;
 }
 
-/** Guía contextual de selección de objetivos + asistente de Contagio. */
+/** Guía contextual de selección de objetivos + asistente de Contagio + selectores flotantes de Halloween. */
 export function ActionPrompt({
   interaction,
   game,
@@ -23,13 +27,143 @@ export function ActionPrompt({
   onCancel,
   onConfirmContagion,
   onRemoveTransfer,
+  onChooseExperimentMode,
+  onChooseSwapDirection,
 }: ActionPromptProps) {
-  const text = promptFor(interaction);
+  const text = promptFor(interaction, game);
   const redirectCard = isRedirect ? (game.pendingRedirect?.card ?? null) : null;
   const card = 'card' in interaction ? interaction.card : redirectCard;
 
+  // FAILED_EXPERIMENT: órgano elegido y su estado, para explicar el efecto de cada modo.
+  const chosenSlot =
+    interaction.kind === 'EXPERIMENT' && interaction.chosen
+      ? bodyOf(game, interaction.chosen.playerId).find((s) => s.slotId === interaction.chosen?.slotId)
+      : undefined;
+  const experimentTargetName = chosenSlot
+    ? `${chosenSlot.organCard.name} de ${
+        interaction.kind === 'EXPERIMENT' && interaction.chosen
+          ? interaction.chosen.playerId === game.me.playerId
+            ? 'ti'
+            : nicknameOf(game, interaction.chosen.playerId)
+          : ''
+      }`
+    : '';
+  const evolved = chosenSlot ? isEvolvedInfected(chosenSlot) : false;
+  const virusEffect =
+    chosenSlot?.status === 'INFECTED' ? 'Extirpa el órgano infectado' : 'Destruye la vacuna';
+  const medicineEffect = evolved
+    ? 'Un virus evolucionado no se cura con medicina estándar'
+    : chosenSlot?.status === 'INFECTED'
+      ? 'Cura la infección'
+      : 'Inmuniza el órgano';
+
   return (
-    <AnimatePresence>
+    <>
+      <AnimatePresence>
+        {interaction.kind === 'EXPERIMENT' && chosenSlot && (
+          <motion.div
+            key="experiment-selector"
+            id="experiment-mode-selector"
+            role="dialog"
+            aria-label="Elegir modo del Experimento Fallido"
+            initial={{ opacity: 0, y: 24, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 24, scale: 0.97 }}
+            className="fixed inset-x-3 bottom-6 z-50 mx-auto w-auto max-w-md rounded-2xl border border-orange-300/60 bg-ink-900/95 p-4 shadow-[0_0_44px_-8px_hsl(28_95%_58%/0.7)] backdrop-blur"
+          >
+            <p className="mb-1 text-xs font-bold uppercase tracking-widest text-orange-300">
+              🧪 Experimento Fallido
+            </p>
+            <p className="mb-3 text-sm text-slate-100">
+              ¿Cómo lo usas sobre <b>{experimentTargetName}</b>?
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                id="experiment-virus-button"
+                type="button"
+                className="btn btn-primary flex-col !items-start !gap-0.5 !py-2.5 text-left text-sm"
+                onClick={() => onChooseExperimentMode('VIRUS')}
+              >
+                <span className="inline-flex items-center gap-1.5 font-bold">
+                  <Biohazard size={16} /> Usar como Virus
+                </span>
+                <span className="text-[11px] font-normal opacity-80">{virusEffect}</span>
+              </button>
+              <button
+                id="experiment-medicine-button"
+                type="button"
+                className="btn btn-primary flex-col !items-start !gap-0.5 !py-2.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={evolved}
+                title={evolved ? 'Un virus evolucionado no puede curarse con una medicina estándar.' : undefined}
+                onClick={() => onChooseExperimentMode('MEDICINE')}
+              >
+                <span className="inline-flex items-center gap-1.5 font-bold">
+                  <Syringe size={16} /> Usar como Medicina
+                </span>
+                <span className="text-[11px] font-normal opacity-80">{medicineEffect}</span>
+              </button>
+            </div>
+            {!isRedirect && (
+              <button
+                type="button"
+                className="btn btn-ghost mt-2 w-full !py-1.5 text-xs"
+                onClick={onCancel}
+              >
+                <X size={14} /> Cancelar
+              </button>
+            )}
+          </motion.div>
+        )}
+
+        {interaction.kind === 'BODY_SWAP' && (
+          <motion.div
+            key="body-swap-selector"
+            id="body-swap-selector"
+            role="dialog"
+            aria-label="Elegir sentido de rotación"
+            initial={{ opacity: 0, y: 24, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 24, scale: 0.97 }}
+            className="fixed inset-x-3 bottom-6 z-50 mx-auto w-auto max-w-md rounded-2xl border border-orange-300/60 bg-ink-900/95 p-4 shadow-[0_0_44px_-8px_hsl(28_95%_58%/0.7)] backdrop-blur"
+          >
+            <p className="mb-1 text-xs font-bold uppercase tracking-widest text-orange-300">
+              🔄 Cambio de Cuerpos
+            </p>
+            <p className="mb-3 text-sm text-slate-100">
+              ¿En qué sentido rotan los cuerpos (órganos y Truco o Trato) según el orden de turno?
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                id="body-swap-clockwise-button"
+                type="button"
+                className="btn btn-primary !py-2.5 text-sm font-bold"
+                onClick={() => onChooseSwapDirection('CLOCKWISE')}
+              >
+                Sentido Horario (<ArrowRight size={16} />)
+              </button>
+              <button
+                id="body-swap-counter-clockwise-button"
+                type="button"
+                className="btn btn-primary !py-2.5 text-sm font-bold"
+                onClick={() => onChooseSwapDirection('COUNTER_CLOCKWISE')}
+              >
+                Sentido Antihorario (<ArrowLeft size={16} />)
+              </button>
+            </div>
+            {!isRedirect && (
+              <button
+                type="button"
+                className="btn btn-ghost mt-2 w-full !py-1.5 text-xs"
+                onClick={onCancel}
+              >
+                <X size={14} /> Cancelar
+              </button>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
       {(redirectCard || (text && card)) && card && (
         <motion.div
           key="prompt"
@@ -129,6 +263,7 @@ export function ActionPrompt({
           )}
         </motion.div>
       )}
-    </AnimatePresence>
+      </AnimatePresence>
+    </>
   );
 }

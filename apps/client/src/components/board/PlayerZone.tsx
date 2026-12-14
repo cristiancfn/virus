@@ -1,10 +1,12 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, Crown, Flag, Hourglass, Stethoscope, Trash2, X } from 'lucide-react';
+import { Check, Crown, Flag, Ghost, Hourglass, Stethoscope, Trash2, X } from 'lucide-react';
 import type { Card, ClientGameStateDTO, OrganSlot } from '@virus/shared';
 import { CardView } from './CardView';
 import { OrganSlotView } from './OrganSlotView';
 import type { SlotHighlight } from './OrganSlotView';
+import { TrickOrTreatBadge } from './TrickOrTreatBadge';
 import { countWinningOrgans } from './cardMeta';
+import { unplayableReason } from './interaction';
 import type { Interaction } from './interaction';
 
 const ORGANS_TO_WIN = 4;
@@ -38,7 +40,13 @@ export function PlayerZone({
   const mustRedirect = canAct && subPhase === 'MUST_REDIRECT';
   // DISCARD y "Terminar Turno" dependen de la sub-fase (SPEC §7.5.5).
   const discardAllowed = !subPhase;
-  const canEndTurn = canAct && (subPhase === 'POST_SECOND_OPINION' || subPhase === 'OVERTIME');
+  const canEndTurn =
+    canAct &&
+    (subPhase === 'POST_SECOND_OPINION' || subPhase === 'OVERTIME' || subPhase === 'POST_APPARITION');
+  const isApparition = subPhase === 'POST_APPARITION';
+  const apparitionCard = isApparition
+    ? me.hand.find((c) => c.id === game.apparitionCardId)
+    : undefined;
   const remainingPlays = game.remainingPlays ?? 0;
   const handLocked = !canAct || mustRedirect;
   const healthy = countWinningOrgans(me.body);
@@ -58,6 +66,7 @@ export function PlayerZone({
           {me.nickname} <span className="text-xs font-medium text-slate-400">(Tú)</span>
           {me.isHost && <Crown size={14} className="text-amber-300" aria-label="Host" />}
         </h2>
+        {me.trickOrTreatCard && <TrickOrTreatBadge whose="self" />}
 
         <div className="flex min-w-48 flex-1 items-center gap-3 sm:max-w-sm">
           <span id="healthy-progress" className="whitespace-nowrap text-sm text-slate-200">
@@ -138,24 +147,40 @@ export function PlayerZone({
             animate={{ opacity: 1, y: 0 }}
             className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300/50 bg-amber-300/10 p-3"
           >
-            {subPhase === 'OVERTIME' ? (
+            {isApparition ? (
+              <Ghost size={20} className="shrink-0 text-amber-300" />
+            ) : subPhase === 'OVERTIME' ? (
               <Hourglass size={20} className="shrink-0 text-amber-300" />
             ) : (
               <Stethoscope size={20} className="shrink-0 text-amber-300" />
             )}
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-amber-100">
-                {subPhase === 'OVERTIME' ? 'Horas Extra' : 'Segunda Opinión'}
-                {' · '}
-                <span id="remaining-plays">
-                  {remainingPlays} {remainingPlays === 1 ? 'jugada extra' : 'jugadas extra'}
-                </span>
-              </p>
-              <p className="text-xs text-amber-100/80">
-                {subPhase === 'OVERTIME'
-                  ? 'Juega más cartas sin robar o termina el turno cuando quieras. No se puede descartar.'
-                  : 'Puedes jugar 1 carta de las recibidas o terminar el turno. No se puede descartar.'}
-              </p>
+              {isApparition ? (
+                <>
+                  <p className="text-sm font-bold text-amber-100">
+                    👻 Aparición · {apparitionCard ? apparitionCard.name : 'carta recuperada'}
+                  </p>
+                  <p className="text-xs text-amber-100/80">
+                    Puedes jugar la carta recuperada (resaltada en tu mano) o quedarte con ella y terminar el
+                    turno. No se puede descartar.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-bold text-amber-100">
+                    {subPhase === 'OVERTIME' ? 'Horas Extra' : 'Segunda Opinión'}
+                    {' · '}
+                    <span id="remaining-plays">
+                      {remainingPlays} {remainingPlays === 1 ? 'jugada extra' : 'jugadas extra'}
+                    </span>
+                  </p>
+                  <p className="text-xs text-amber-100/80">
+                    {subPhase === 'OVERTIME'
+                      ? 'Juega más cartas sin robar o termina el turno cuando quieras. No se puede descartar.'
+                      : 'Puedes jugar 1 carta de las recibidas o terminar el turno. No se puede descartar.'}
+                  </p>
+                </>
+              )}
             </div>
             <button
               id="end-turn-button"
@@ -163,7 +188,7 @@ export function PlayerZone({
               className="btn btn-primary touch-manipulation !px-5 !py-2.5 text-sm font-bold shadow-[0_0_28px_-4px_hsl(152_90%_58%/0.9)]"
               onClick={onEndTurn}
             >
-              <Flag size={16} /> Terminar Turno
+              <Flag size={16} /> {isApparition ? 'Terminar Turno (Quedarse carta)' : 'Terminar Turno'}
             </button>
           </motion.div>
         )}
@@ -176,26 +201,36 @@ export function PlayerZone({
 
         <div id="player-hand" className="flex min-h-48 flex-wrap items-end justify-center gap-3 pt-5">
           <AnimatePresence initial={false}>
-            {me.hand.map((card) => (
-              <motion.div
-                key={card.id}
-                layout
-                initial={{ opacity: 0, y: 40, scale: 0.8 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -40, scale: 0.7 }}
-                transition={{ type: 'spring', stiffness: 300, damping: 26 }}
-                className="touch-manipulation [-webkit-tap-highlight-color:transparent]"
-              >
-                <CardView
-                  card={card}
-                  size="md"
-                  // El Traje de Protección sigue siendo tocable para mostrar el aviso de "solo reacción".
-                  disabled={handLocked && card.treatmentType !== 'HAZMAT_SUIT'}
-                  selected={selectedIds.includes(card.id) || playingCardId === card.id}
-                  onClick={() => onHandCardClick(card)}
-                />
-              </motion.div>
-            ))}
+            {me.hand.map((card) => {
+              // Solo se bloquean por regla fuera del modo descarte (descartar siempre es posible).
+              const blockedByRule = !discarding && unplayableReason(card, game) !== null;
+              const apparitionPlayable = isApparition && card.id === game.apparitionCardId;
+              return (
+                <motion.div
+                  key={card.id}
+                  layout
+                  initial={{ opacity: 0, y: 40, scale: 0.8 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -40, scale: 0.7 }}
+                  transition={{ type: 'spring', stiffness: 300, damping: 26 }}
+                  className={`touch-manipulation rounded-2xl [-webkit-tap-highlight-color:transparent] ${
+                    apparitionPlayable && canAct ? 'ring-4 ring-orange-300/80' : ''
+                  }`}
+                >
+                  <CardView
+                    card={card}
+                    size="md"
+                    // El Traje de Protección sigue siendo tocable para mostrar el aviso de "solo reacción".
+                    disabled={
+                      (handLocked || (blockedByRule && !apparitionPlayable)) &&
+                      card.treatmentType !== 'HAZMAT_SUIT'
+                    }
+                    selected={selectedIds.includes(card.id) || playingCardId === card.id}
+                    onClick={() => onHandCardClick(card)}
+                  />
+                </motion.div>
+              );
+            })}
           </AnimatePresence>
           {me.hand.length === 0 && <p className="m-auto text-sm italic text-slate-500">Sin cartas en mano</p>}
         </div>

@@ -830,9 +830,10 @@ describe('FAILED_EXPERIMENT (Experimento Fallido)', () => {
     expect(errorCode(play(s, 'A', fe, { targetPlayerId: 'B' }))).toBe('INVALID_TARGET');
   });
 
-  it('en modo MEDICINE sobre un órgano ajeno exige llevar trickOrTreatCard', () => {
+  it('en modo MEDICINE sobre un órgano ajeno NO exige trickOrTreatCard (SPEC §8.5.3)', () => {
     const { s, fe } = setup([slot('b-red', 'RED', [virus('RED', 'v1')])]);
-    expect(errorCode(play(s, 'A', fe, experiment('B', 'b-red', 'MEDICINE')))).toBe('INVALID_TARGET');
+    const next = ok(play(s, 'A', fe, experiment('B', 'b-red', 'MEDICINE')));
+    expect(slotOf(next, 'B', 'b-red')?.status).toBe('HEALTHY');
   });
 
   it('puede jugarse sobre un Mutante infectado con virus MULTICOLOR', () => {
@@ -1261,8 +1262,11 @@ describe('HALLOWEEN + HAZMAT_SUIT', () => {
     const mid = ok(react(ok(play(s, 'A', fe, experiment('B', 'b-red', 'VIRUS'))), 'B', true));
     expect(mid.turnSubPhase).toBe('MUST_REDIRECT');
     const candidates = enumerateRedirectTargets(mid, 'A', fe, ['B']);
-    // En modo MEDICINE sobre un órgano ajeno hace falta trickOrTreatCard: solo queda VIRUS.
-    expect(candidates).toEqual([experiment('C', 'c-blue', 'VIRUS')]);
+    // SPEC §8.5.3: ambos modos son válidos sobre cualquier órgano INFECTED / VACCINATED.
+    expect(candidates).toEqual([
+      experiment('C', 'c-blue', 'VIRUS'),
+      experiment('C', 'c-blue', 'MEDICINE'),
+    ]);
     expect(errorCode(play(mid, 'A', fe, experiment('B', 'b-red', 'VIRUS')))).toBe('EXCLUDED_TARGET');
 
     const next = ok(play(mid, 'A', fe, experiment('C', 'c-blue', 'VIRUS')));

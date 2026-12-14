@@ -5,13 +5,19 @@ import {
   Bone,
   Brain,
   Bug,
+  Candy,
   Cpu,
   Crosshair,
+  Flame,
   FlaskConical,
+  Ghost,
   Hand,
   Heart,
   Hourglass,
   Lock,
+  Palette,
+  RefreshCw,
+  Rocket,
   ShieldAlert,
   ShieldCheck,
   Shuffle,
@@ -113,8 +119,8 @@ export const COLOR_STYLES: Record<CardColor, ColorStyle> = {
   ORANGE: {
     label: 'Naranja',
     organName: 'Mutante',
-    Icon: Biohazard,
-    face: 'border-orange-400/70 bg-linear-to-br from-orange-500/45 via-orange-900/60 to-ink-950',
+    Icon: Flame,
+    face: 'border-orange-400/80 bg-linear-to-br from-orange-500/55 via-orange-900/60 to-ink-950',
     text: 'text-orange-300',
     chip: 'bg-orange-500/20 text-orange-200 border-orange-400/40',
     glow: 'hsl(28 95% 58% / 0.55)',
@@ -179,9 +185,9 @@ export const VARIANT_META: Record<Exclude<CardVariant, 'NORMAL'>, VariantMeta> =
     ring: 'outline-2 -outline-offset-3 outline outline-amber-200/80',
   },
   MUTANT: {
-    label: 'Órgano Mutante (Solo cartas multicolor)',
+    label: 'Órgano Mutante (Solo multicolor/tratamientos)',
     short: 'Mutante',
-    Icon: Biohazard,
+    Icon: Flame,
     badge: 'bg-orange-400/20 text-orange-100 border-orange-300/60',
     ring: 'outline-2 -outline-offset-3 outline outline-orange-300/70',
   },
@@ -191,6 +197,32 @@ export const VARIANT_META: Record<Exclude<CardVariant, 'NORMAL'>, VariantMeta> =
 export function variantMetaOf(card: Card): VariantMeta | null {
   if (card.variant === 'NORMAL') return card.color === 'BIONIC' ? VARIANT_META.BIONIC : null;
   return VARIANT_META[card.variant];
+}
+
+/** Órgano Mutante de HALLOWEEN (SPEC §8.4): `variant: 'MUTANT'` / color `ORANGE`. */
+export function isMutantCard(card: Card): boolean {
+  return card.type === 'ORGAN' && (card.variant === 'MUTANT' || card.color === 'ORANGE');
+}
+
+export function isMutantSlot(slot: OrganSlot): boolean {
+  return isMutantCard(slot.organCard);
+}
+
+/** Tratamientos de la expansión HALLOWEEN (SPEC §8.5). */
+export const HALLOWEEN_TREATMENTS: ReadonlySet<TreatmentType> = new Set<TreatmentType>([
+  'TRICK_OR_TREAT',
+  'ALIEN_TRANSPLANT',
+  'FAILED_EXPERIMENT',
+  'BODY_SWAP',
+  'APPARITION',
+  'COLOR_THIEF',
+]);
+
+/** Carta de HALLOWEEN (Órgano Mutante o uno de sus 6 tratamientos): recibe un acabado naranja/calabaza. */
+export function isHalloweenCard(card: Card): boolean {
+  return (
+    isMutantCard(card) || (card.treatmentType !== null && HALLOWEEN_TREATMENTS.has(card.treatmentType))
+  );
 }
 
 /** Órgano biónico: inmune a VIRUS/MEDICINE/CONTAGION (SPEC §7.4.1). */
@@ -265,33 +297,33 @@ export const TREATMENT_META: Record<
   },
   TRICK_OR_TREAT: {
     name: 'Truco o Trato',
-    description: 'Pónsela a un rival: no puede ganar hasta pasarla curando a otro.',
-    Icon: Skull,
+    description: 'Pónsela a un rival: no puede ganar hasta que cure, vacune o inmunice un órgano ajeno.',
+    Icon: Candy,
   },
   ALIEN_TRANSPLANT: {
     name: 'Trasplante Alienígena',
-    description: 'Intercambia dos órganos, incluso inmunizados.',
-    Icon: ArrowLeftRight,
+    description: 'Intercambia dos órganos de jugadores distintos, incluso inmunizados.',
+    Icon: Rocket,
   },
   FAILED_EXPERIMENT: {
     name: 'Experimento Fallido',
-    description: 'Como virus o medicina sobre un órgano infectado o vacunado.',
+    description: 'Sobre órgano infectado o vacunado: úsalo como Virus o como Medicina.',
     Icon: FlaskConical,
   },
   BODY_SWAP: {
     name: 'Cambio de Cuerpos',
-    description: 'Todos los cuerpos rotan hacia un lado.',
-    Icon: Shuffle,
+    description: 'Todos los cuerpos rotan un puesto, en sentido horario o antihorario.',
+    Icon: RefreshCw,
   },
   APPARITION: {
     name: 'Aparición',
-    description: 'Recupera la última carta del descarte.',
-    Icon: Sparkles,
+    description: 'Recupera la última carta del descarte y juégala si puedes.',
+    Icon: Ghost,
   },
   COLOR_THIEF: {
     name: 'Ladrones de Colores',
-    description: 'Roba el órgano rival de este color, incluso inmunizado.',
-    Icon: Crosshair,
+    description: 'Roba el órgano rival de este color, incluso si está inmunizado.',
+    Icon: Palette,
   },
 };
 
@@ -372,12 +404,20 @@ const TREATMENT_FROM_PREFIX: Record<string, TreatmentType> = {
   second_opinion: 'SECOND_OPINION',
   overtime: 'OVERTIME',
   quarantine: 'QUARANTINE',
+  trick_or_treat: 'TRICK_OR_TREAT',
+  alien_transplant: 'ALIEN_TRANSPLANT',
+  failed_experiment: 'FAILED_EXPERIMENT',
+  body_swap: 'BODY_SWAP',
+  apparition: 'APPARITION',
+  color_thief: 'COLOR_THIEF',
 };
 
 /** Todas las cartas visibles para el jugador (para resolver ids → nombre). */
 function knownCards(game: ClientGameStateDTO): Card[] {
   const cards: Card[] = [...game.me.hand, ...game.decks.quarantinePile];
   if (game.decks.topDiscardCard) cards.push(game.decks.topDiscardCard);
+  if (game.me.trickOrTreatCard) cards.push(game.me.trickOrTreatCard);
+  for (const o of game.opponents) if (o.trickOrTreatCard) cards.push(o.trickOrTreatCard);
   if (game.pendingReaction) cards.push(game.pendingReaction.attackCard);
   if (game.pendingRedirect) cards.push(game.pendingRedirect.card);
   const bodies = [game.me.body, ...game.opponents.map((o) => o.body)];
@@ -387,11 +427,15 @@ function knownCards(game: ClientGameStateDTO): Card[] {
   return cards;
 }
 
-/** Descompone un id del mazo (`organ-red-03`, `v2-virus-red-45`, `v2-treatment-hazmat_suit-90`). */
+/**
+ * Descompone un id del mazo (`organ-red-03`, `v2-virus-red-45`, `v2-treatment-hazmat_suit-90`,
+ * `hw-organ-mutant-101`, `hw-treatment-color_thief-red-110`).
+ */
 function parseCardId(cardId: string): { isV2: boolean; kind: string; sub: string } {
   const parts = cardId.split('-');
   const isV2 = parts[0] === 'v2';
-  const rest = isV2 ? parts.slice(1) : parts;
+  const isExpansion = isV2 || parts[0] === 'hw';
+  const rest = isExpansion ? parts.slice(1) : parts;
   return { isV2, kind: rest[0] ?? '', sub: rest[1] ?? '' };
 }
 
@@ -415,6 +459,7 @@ export function cardNameFromId(cardId: string, game: ClientGameStateDTO): string
   const { isV2, kind, sub } = parseCardId(cardId);
   const treatment = kind === 'treatment' ? TREATMENT_FROM_PREFIX[sub] : undefined;
   if (treatment) return TREATMENT_META[treatment].name;
+  if (kind === 'organ' && sub === 'mutant') return ORGAN_FULL_NAMES.ORANGE;
 
   const type = TYPE_FROM_PREFIX[kind];
   const color = sub.toUpperCase() as CardColor;
@@ -430,6 +475,14 @@ export function cardNameFromId(cardId: string, game: ClientGameStateDTO): string
     return `${CARD_TYPE_META[type].label} ${style.label}`;
   }
   return 'una carta';
+}
+
+/** ¿La carta (visible o reconstruida desde su id) es el Órgano Mutante? */
+function isMutantId(cardId: string, game: ClientGameStateDTO): boolean {
+  const known = knownCards(game).find((c) => c.id === cardId);
+  if (known) return isMutantCard(known);
+  const { kind, sub } = parseCardId(cardId);
+  return kind === 'organ' && sub === 'mutant';
 }
 
 export function nicknameOf(game: ClientGameStateDTO, playerId: string): string {
@@ -466,7 +519,24 @@ export function describeLastAction(game: ClientGameStateDTO, log: ActionLog): st
           }.`;
         case 'OVERTIME':
           return `⏳ ${actor} ${verb} Horas Extra: ¡jugadas extra este turno!`;
+        case 'TRICK_OR_TREAT':
+          return `🎃 ${actor} ${verb} Truco o Trato${suffix}: no podrá ganar hasta que cure, vacune o inmunice un órgano de otro jugador.`;
+        case 'ALIEN_TRANSPLANT':
+          return `👽 ${actor} ${verb} Trasplante Alienígena${
+            targets.length ? ` entre ${targets.join(' y ')}` : ''
+          }: ¡se intercambiaron dos órganos, incluso inmunizados!`;
+        case 'FAILED_EXPERIMENT':
+          return `🧪 ${actor} ${verb} Experimento Fallido${suffix}.`;
+        case 'BODY_SWAP':
+          return `🔄 ${actor} ${verb} Cambio de Cuerpos: ¡todos los cuerpos rotaron de lugar!`;
+        case 'APPARITION':
+          return `👻 ${actor} ${verb} Aparición y recuperó la última carta del descarte.`;
+        case 'COLOR_THIEF':
+          return `🎨 ${actor} ${verb} ${cardName ?? 'Ladrones de Colores'}${suffix}: ¡robó un órgano de ese color!`;
         default:
+          if (log.cardPlayed && isMutantId(log.cardPlayed, game)) {
+            return `🔥 ${actor} ${verb} el Órgano Mutante y reemplazó uno de ${isYou ? 'tus' : 'sus'} órganos.`;
+          }
           return `${actor} ${verb} ${cardName ?? 'una carta'}${suffix}.`;
       }
     }

@@ -1,7 +1,19 @@
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, DoorOpen, Layers, LogIn, Plus, ShieldPlus, Timer, Wifi, WifiOff } from 'lucide-react';
+import {
+  Cpu,
+  DoorOpen,
+  Flame,
+  Layers,
+  LogIn,
+  Plus,
+  ShieldPlus,
+  Timer,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import type { ExpansionId } from '@virus/shared';
 import { useGameStore } from '../../store/useGameStore';
 import type { ConnectionStatus } from '../../store/useGameStore';
 
@@ -14,6 +26,73 @@ const ROOM_CODE_REGEX = new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}
 // Tiempo por turno elegible por el Host (SPEC §5.1: entero entre 15 y 120, default 45).
 const TURN_TIMEOUT_OPTIONS = [15, 30, 45, 60, 90, 120] as const;
 const DEFAULT_TURN_TIMEOUT = 45;
+// Tamaño del mazo (SPEC §7.1 / §8.1): 68 base, +33 VIRUS_2, +12 HALLOWEEN.
+const BASE_DECK_SIZE = 68;
+const VIRUS_2_CARDS = 33;
+const HALLOWEEN_CARDS = 12;
+
+interface ExpansionToggleProps {
+  id: string;
+  checked: boolean;
+  onToggle: () => void;
+  icon: ReactNode;
+  title: string;
+  description: string;
+  /** Clases de color cuando está activa. */
+  activeBox: string;
+  activeIcon: string;
+  activeTrack: string;
+}
+
+/** Interruptor accesible (`role="switch"`) para una expansión. */
+function ExpansionToggle({
+  id,
+  checked,
+  onToggle,
+  icon,
+  title,
+  description,
+  activeBox,
+  activeIcon,
+  activeTrack,
+}: ExpansionToggleProps) {
+  return (
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onToggle}
+      className={`flex w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left transition ${
+        checked ? activeBox : 'border-white/10 bg-black/25 hover:border-white/25 hover:bg-white/5'
+      }`}
+    >
+      <span
+        className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${
+          checked ? activeIcon : 'bg-white/5 text-slate-400'
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-white">{title}</span>
+        <span className="block text-xs text-slate-400">{description}</span>
+      </span>
+      <span
+        aria-hidden="true"
+        className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+          checked ? activeTrack : 'bg-white/15'
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${
+            checked ? 'left-[22px]' : 'left-0.5'
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
 
 function ConnectionBadge({ status }: { status: ConnectionStatus }) {
   const label =
@@ -45,6 +124,7 @@ export function HomeScreen() {
   const [touched, setTouched] = useState(false);
   const [turnTimeout, setTurnTimeout] = useState<number>(DEFAULT_TURN_TIMEOUT);
   const [virus2, setVirus2] = useState(false);
+  const [halloween, setHalloween] = useState(false);
 
   const trimmed = nickname.trim();
   const nicknameValid = trimmed.length >= NICKNAME_MIN && trimmed.length <= NICKNAME_MAX;
@@ -55,7 +135,10 @@ export function HomeScreen() {
   const handleCreate = () => {
     setTouched(true);
     if (!nicknameValid || !online) return;
-    createRoom(trimmed, turnTimeout, virus2 ? ['VIRUS_2'] : []);
+    const expansions: ExpansionId[] = [];
+    if (virus2) expansions.push('VIRUS_2');
+    if (halloween) expansions.push('HALLOWEEN');
+    createRoom(trimmed, turnTimeout, expansions);
   };
 
   const handleJoin = (e: FormEvent) => {
@@ -150,46 +233,36 @@ export function HomeScreen() {
           <legend className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-slate-200">
             <Layers size={15} className="text-pulse-400" /> Expansiones (al crear sala)
           </legend>
-          <button
-            id="expansion-virus2-toggle"
-            type="button"
-            role="switch"
-            aria-checked={virus2}
-            onClick={() => setVirus2((v) => !v)}
-            className={`flex w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left transition ${
-              virus2
-                ? 'border-cyan-300/70 bg-cyan-400/10 shadow-[0_0_24px_-6px_hsl(187_95%_62%/0.8)]'
-                : 'border-white/10 bg-black/25 hover:border-white/25 hover:bg-white/5'
-            }`}
-          >
-            <span
-              className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${
-                virus2 ? 'bg-cyan-400/20 text-cyan-200' : 'bg-white/5 text-slate-400'
-              }`}
-            >
-              <Cpu size={22} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold text-white">
-                Virus! 2 Evolution (+33 cartas)
-              </span>
-              <span className="block text-xs text-slate-400">
-                Órgano biónico, virus evolucionados, medicinas experimentales y 4 nuevos tratamientos.
-              </span>
-            </span>
-            <span
-              aria-hidden="true"
-              className={`relative h-6 w-11 shrink-0 rounded-full transition ${
-                virus2 ? 'bg-cyan-400' : 'bg-white/15'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${
-                  virus2 ? 'left-[22px]' : 'left-0.5'
-                }`}
-              />
-            </span>
-          </button>
+          <div className="flex flex-col gap-2">
+            <ExpansionToggle
+              id="expansion-virus2-toggle"
+              checked={virus2}
+              onToggle={() => setVirus2((v) => !v)}
+              icon={<Cpu size={22} />}
+              title="Virus! 2 Evolution (+33 cartas)"
+              description="Órgano biónico, virus evolucionados, medicinas experimentales y 4 nuevos tratamientos."
+              activeBox="border-cyan-300/70 bg-cyan-400/10 shadow-[0_0_24px_-6px_hsl(187_95%_62%/0.8)]"
+              activeIcon="bg-cyan-400/20 text-cyan-200"
+              activeTrack="bg-cyan-400"
+            />
+            <ExpansionToggle
+              id="expansion-halloween-toggle"
+              checked={halloween}
+              onToggle={() => setHalloween((v) => !v)}
+              icon={<Flame size={22} />}
+              title="Virus! Halloween (+12 cartas)"
+              description="🎃 Órgano Mutante, Truco o Trato, Trasplante Alienígena, Experimento Fallido, Cambio de Cuerpos, Aparición y Ladrones de Colores."
+              activeBox="border-orange-300/70 bg-orange-400/10 shadow-[0_0_24px_-6px_hsl(28_95%_58%/0.8)]"
+              activeIcon="bg-orange-400/20 text-orange-200"
+              activeTrack="bg-orange-400"
+            />
+          </div>
+          <p id="deck-size-hint" className="mt-1.5 text-xs text-slate-400">
+            Mazo de la partida:{' '}
+            <b className="text-slate-200">
+              {BASE_DECK_SIZE + (virus2 ? VIRUS_2_CARDS : 0) + (halloween ? HALLOWEEN_CARDS : 0)} cartas
+            </b>
+          </p>
         </fieldset>
 
         <button

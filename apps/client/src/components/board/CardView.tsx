@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion';
 import { Biohazard, FlaskConical, Syringe } from 'lucide-react';
 import type { Card } from '@virus/shared';
-import { CARD_TYPE_META, COLOR_STYLES, TREATMENT_META, variantMetaOf } from './cardMeta';
+import { CARD_TYPE_META, COLOR_STYLES, TREATMENT_META, isHalloweenCard, variantMetaOf } from './cardMeta';
 
 export type CardSize = 'xs' | 'sm' | 'md';
 
@@ -47,6 +47,20 @@ export function CardView({
   const treatment = card.treatmentType ? TREATMENT_META[card.treatmentType] : null;
   const typeMeta = CARD_TYPE_META[card.type];
   const variant = variantMetaOf(card);
+  const halloween = isHalloweenCard(card);
+  // Ladrones de Colores es el único tratamiento con color propio (SPEC §8.3).
+  const treatmentColorLabel =
+    treatment && card.color !== 'NONE' ? COLOR_STYLES[card.color].label : null;
+  const ring = variant
+    ? variant.ring
+    : halloween
+      ? 'outline-2 -outline-offset-3 outline outline-orange-300/60'
+      : '';
+  const chipClass = variant
+    ? variant.badge
+    : halloween
+      ? 'bg-orange-500/20 text-orange-100 border-orange-300/50'
+      : style.chip;
 
   // Ícono central según el tipo de carta.
   let CenterIcon = style.Icon;
@@ -86,7 +100,7 @@ export function CardView({
       animate={{ y: selected ? -18 : 0, opacity: disabled && onClick ? 0.55 : 1 }}
       transition={{ type: 'spring', stiffness: 380, damping: 26 }}
       style={selected ? { boxShadow: `0 0 0 3px white, 0 10px 34px ${style.glow}` } : { boxShadow: `0 6px 18px -8px ${style.glow}` }}
-      className={`${base} ${style.face} ${variant ? variant.ring : ''} ${interactive ? 'cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent]' : ''}`}
+      className={`${base} ${style.face} ${ring} ${interactive ? 'cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent]' : ''}`}
     >
       {size === 'xs' ? (
         <div className="flex h-full items-center justify-center">
@@ -102,12 +116,12 @@ export function CardView({
       ) : (
         <div className="flex h-full flex-col items-center justify-between p-1.5 text-center">
           <span
-            className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${
-              variant ? variant.badge : style.chip
-            }`}
+            className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${chipClass}`}
           >
             {variant && <variant.Icon size={9} />}
-            {variant && size === 'sm' ? variant.short : typeMeta.label}
+            {variant && size === 'sm'
+              ? variant.short
+              : `${halloween && !variant ? '🎃 ' : ''}${typeMeta.label}`}
           </span>
           <CenterIcon className={`${style.text} drop-shadow-[0_0_10px_currentColor]`} size={iconSize} />
           <div className="w-full">
@@ -118,6 +132,9 @@ export function CardView({
             </p>
             {treatment && size === 'md' && (
               <p className="mt-0.5 text-[9px] leading-tight text-slate-200/80">{treatment.description}</p>
+            )}
+            {treatmentColorLabel && (
+              <p className={`mt-0.5 text-[10px] font-bold ${style.text}`}>Color: {treatmentColorLabel}</p>
             )}
             {!treatment && size === 'md' && variant && (
               <p className={`mt-0.5 text-[9px] font-semibold leading-tight ${style.text}`}>

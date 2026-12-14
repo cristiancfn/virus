@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Info, Loader2 } from 'lucide-react';
-import type { Card, ClientGameStateDTO, OrganSlot } from '@virus/shared';
+import type { Card, ClientGameStateDTO, ExperimentMode, OrganSlot, SwapDirection } from '@virus/shared';
 import { useGameStore } from '../../store/useGameStore';
 import { ActionFeed } from './ActionFeed';
 import { ActionPrompt } from './ActionPrompt';
@@ -15,8 +15,9 @@ import {
   HAZMAT_OWN_TURN_NOTICE,
   IDLE,
   computeSlotHighlight,
-  isExcludedPlayer,
+  isPlayerTargetable,
   startInteractionFor,
+  unplayableReason,
 } from './interaction';
 import type { Interaction } from './interaction';
 
@@ -117,6 +118,12 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
       return;
     }
 
+    const reason = unplayableReason(card, game);
+    if (reason) {
+      showNotice(reason);
+      return;
+    }
+
     const start = startInteractionFor(card);
     if (start.kind === 'PLAY_DIRECT') {
       playCard(card.id, null);
@@ -164,13 +171,35 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
           setInteraction({ ...interaction, first: { playerId: ownerId, slotId: slot.slotId } });
           return;
         }
-        playCard(interaction.card.id, {
-          firstPlayerId: interaction.first.playerId,
-          firstSlotId: interaction.first.slotId,
-          secondPlayerId: ownerId,
-          secondSlotId: slot.slotId,
-        });
+        // ALIEN_TRANSPLANT (SPEC §8.5.2) usa source/target; TRANSPLANT, first/second.
+        playCard(
+          interaction.card.id,
+          interaction.card.treatmentType === 'ALIEN_TRANSPLANT'
+            ? {
+                sourcePlayerId: interaction.first.playerId,
+                sourceSlotId: interaction.first.slotId,
+                targetPlayerId: ownerId,
+                targetSlotId: slot.slotId,
+              }
+            : {
+                firstPlayerId: interaction.first.playerId,
+                firstSlotId: interaction.first.slotId,
+                secondPlayerId: ownerId,
+                secondSlotId: slot.slotId,
+              },
+        );
         reset();
+        return;
+      }
+
+      case 'EXPERIMENT': {
+        // Elegir (o deseleccionar) el órgano; el modo se decide en el selector flotante.
+        if (highlight === 'selected') {
+          setInteraction({ ...interaction, chosen: null });
+          return;
+        }
+        if (highlight !== 'valid') return;
+        setInteraction({ ...interaction, chosen: { playerId: ownerId, slotId: slot.slotId } });
         return;
       }
 
@@ -200,11 +229,28 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
     }
   };
 
-  // ---------- Rivales (Error Médico / Segunda Opinión) ----------
-  const handleSelectPlayer = (playerId: string) => {
+  // ---------- Rivales (Error Médico / Segunda Opinión / Truco o Trato) ----------
+  const handleSelectPlayer = (opponent: ClientGameStateDTO['opponents'][number]) => {
     if (!canAct || interaction.kind !== 'TARGET_PLAYER') return;
-    if (isExcludedPlayer(interaction, playerId)) return;
-    playCard(interaction.card.id, { targetPlayerId: playerId });
+    if (!isPlayerTargetable(interaction, opponent)) return;
+    playCard(interaction.card.id, { targetPlayerId: opponent.playerId });
+    reset();
+  };
+
+  // ---------- Selectores flotantes de Halloween ----------
+  const chooseExperimentMode = (experimentMode: ExperimentMode) => {
+    if (interaction.kind !== 'EXPERIMENT' || !interaction.chosen) return;
+    playCard(interaction.card.id, {
+      targetPlayerId: interaction.chosen.playerId,
+      targetSlotId: interaction.chosen.slotId,
+      experimentMode,
+    });
+    reset();
+  };
+
+  const chooseSwapDirection = (direction: SwapDirection) => {
+    if (interaction.kind !== 'BODY_SWAP') return;
+    playCard(interaction.card.id, { direction });
     reset();
   };
 
@@ -251,12 +297,8 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
               key={opponent.playerId}
               opponent={opponent}
               isCurrentTurn={game.turnState.currentPlayerId === opponent.playerId}
-              targetable={
-                canAct &&
-                interaction.kind === 'TARGET_PLAYER' &&
-                !isExcludedPlayer(interaction, opponent.playerId)
-              }
-              onSelectPlayer={() => handleSelectPlayer(opponent.playerId)}
+              targetable={canAct && isPlayerTargetable(interaction, opponent)}
+              onSelectPlayer={() => handleSelectPlayer(opponent)}
               getSlotHighlight={getSlotHighlight}
               onSlotClick={handleSlotClick}
             />
@@ -270,6 +312,8 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
           onCancel={reset}
           onConfirmContagion={confirmContagion}
           onRemoveTransfer={removeTransfer}
+          onChooseExperimentMode={chooseExperimentMode}
+          onChooseSwapDirection={chooseSwapDirection}
         />
 
         <PlayerZone

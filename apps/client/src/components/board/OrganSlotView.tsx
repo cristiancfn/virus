@@ -1,8 +1,14 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { Cpu, Zap } from 'lucide-react';
+import { Cpu, Flame, Zap } from 'lucide-react';
 import type { OrganSlot } from '@virus/shared';
 import { CardView } from './CardView';
-import { STATUS_META, VARIANT_META, isBionicSlot, isEvolvedInfected } from './cardMeta';
+import {
+  STATUS_META,
+  VARIANT_META,
+  isBionicSlot,
+  isEvolvedInfected,
+  isMutantSlot,
+} from './cardMeta';
 
 export type SlotHighlight = 'none' | 'valid' | 'selected' | 'dim';
 
@@ -26,11 +32,14 @@ export function OrganSlotView({ slot, highlight = 'none', onClick }: OrganSlotVi
   const clickable = Boolean(onClick) && highlight !== 'dim' && highlight !== 'none';
   const bionic = isBionicSlot(slot);
   const evolved = isEvolvedInfected(slot);
+  const mutant = isMutantSlot(slot);
   const accent = evolved
     ? 'shadow-[0_0_22px_-4px_hsl(80_90%_55%/0.7)]'
     : bionic
       ? 'shadow-[0_0_22px_-4px_hsl(187_95%_62%/0.6)]'
-      : '';
+      : mutant
+        ? 'shadow-[0_0_22px_-4px_hsl(28_95%_58%/0.7)]'
+        : '';
 
   return (
     <motion.div
@@ -90,6 +99,14 @@ export function OrganSlotView({ slot, highlight = 'none', onClick }: OrganSlotVi
             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${VARIANT_META.BIONIC.badge}`}
           >
             <Cpu size={12} /> Biónico
+          </span>
+        )}
+        {mutant && (
+          <span
+            title={VARIANT_META.MUTANT.label}
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${VARIANT_META.MUTANT.badge}`}
+          >
+            <Flame size={12} /> Mutante
           </span>
         )}
         {evolved && (
