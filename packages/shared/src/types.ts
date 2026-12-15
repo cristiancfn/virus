@@ -98,6 +98,11 @@ export interface PendingReaction {
   expiresAt: number;
   /** true si es una jugada redirigida: no puede responderse con otro HAZMAT_SUIT. */
   isRedirected: boolean;
+  /**
+   * Jugadores ya protegidos por HAZMAT_SUIT en defensas previas de la misma carta (solo en
+   * jugadas redirigidas). Se acumulan con los nuevos bloqueos para impedir volver a ellos.
+   */
+  excludedPlayerIds?: string[];
   /** Instante (ms epoch) en que se abrió la ventana; sirve para devolver al turno el tiempo pausado. */
   openedAt: number;
   /**
@@ -110,7 +115,8 @@ export interface PendingReaction {
 /**
  * Redirección obligatoria (`turnSubPhase === 'MUST_REDIRECT'`) tras un `HAZMAT_SUIT` (SPEC §7.5.4).
  * El atacante debe jugar `card` de nuevo contra un objetivo válido que no involucre a
- * `excludedPlayerIds`. La jugada resultante es `isRedirected` y no admite otro `HAZMAT_SUIT`.
+ * `excludedPlayerIds`. La jugada resultante es `isRedirected`; un nuevo rival con `HAZMAT_SUIT`
+ * puede volver a defenderse (acumulando `excludedPlayerIds`), pero nunca el atacante.
  */
 export interface PendingRedirect {
   card: Card;

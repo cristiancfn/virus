@@ -415,34 +415,115 @@ describe('HAZMAT_SUIT contra ataque dirigido (sockets)', () => {
     expect(bDto.me.body[0]?.status).toBe('HEALTHY');
   });
 
-  it('prohíbe encadenar un segundo HAZMAT_SUIT sobre la redirección', async () => {
+  it('defensas encadenadas: B y C se protegen en serie y A solo puede redirigir a D', async () => {
+    const g = await setupGame(4);
+    const [a, b, c, d] = g.seats as [Seat, Seat, Seat, Seat];
+    const tot = treat('TRICK_OR_TREAT', 'tot');
+    arrange(g, a, { hand: [tot, ...filler(2)] });
+    arrange(g, b, { hand: [hazmat('hz-b'), ...filler(2)] });
+    arrange(g, c, { hand: [hazmat('hz-c'), ...filler(2)] });
+    arrange(g, d, { hand: filler(3) });
+
+    const bPending = syncOf(b, (s) => s.pendingReaction?.canReact === true);
+    playCard(g, a, tot, { targetPlayerId: b.info.playerId });
+    await bPending;
+
+    const redirect1 = syncOf(a, (s) => s.turnSubPhase === 'MUST_REDIRECT');
+    react(g, b, true);
+    expect((await redirect1).pendingRedirect?.excludedPlayerIds).toEqual([b.info.playerId]);
+
+    // Redirige hacia C (con traje): se abre una nueva ventana conservando los excluidos.
+    const cPending = syncOf(c, (s) => s.pendingReaction?.canReact === true);
+    const aWatch = syncOf(a, (s) => s.pendingReaction?.isRedirected === true);
+    playCard(g, a, tot, { targetPlayerId: c.info.playerId });
+    const cDto = await cPending;
+    expect(cDto.pendingReaction).toMatchObject({ canReact: true, isRedirected: true });
+    expect((await aWatch).pendingReaction).toMatchObject({ canReact: false, isRedirected: true });
+    expect(g.state().pendingReaction?.excludedPlayerIds).toEqual([b.info.playerId]);
+
+    const redirect2 = syncOf(a, (s) => s.pendingRedirect?.excludedPlayerIds.length === 2);
+    react(g, c, true);
+    const dto2 = await redirect2;
+    expect(dto2.turnSubPhase).toBe('MUST_REDIRECT');
+    expect(dto2.pendingRedirect?.excludedPlayerIds).toEqual([b.info.playerId, c.info.playerId]);
+
+    // B y C están excluidos; D es el único destino válido.
+    const excluded = errorOf(a, 'EXCLUDED_TARGET');
+    playCard(g, a, tot, { targetPlayerId: b.info.playerId });
+    await excluded;
+
+    const aDone = syncOf(a, (s) => s.turnState.currentPlayerId === b.info.playerId);
+    playCard(g, a, tot, { targetPlayerId: d.info.playerId });
+    const doneDto = await aDone;
+    expect(doneDto.pendingRedirect).toBeUndefined();
+    expect(doneDto.pendingReaction).toBeUndefined();
+    expect(
+      g.state().players.find((p) => p.playerId === d.info.playerId)!.trickOrTreatCard?.id,
+    ).toBe('tot');
+  });
+
+  it('3 jugadores: si B y C se protegen en cadena y no quedan objetivos, la carta se descarta sin efecto', async () => {
     const g = await setupGame(3);
     const [a, b, c] = g.seats as [Seat, Seat, Seat];
-    const atk = virus('RED', 'atk');
-    arrange(g, a, { hand: [atk, ...filler(2)] });
-    arrange(g, b, { hand: [hazmat('hz-b'), ...filler(2)], body: [slot('b-red', 'RED')] });
-    arrange(g, c, { hand: [hazmat('hz-c'), ...filler(2)], body: [slot('c-red', 'RED')] });
+    const tot = treat('TRICK_OR_TREAT', 'tot');
+    arrange(g, a, { hand: [tot, ...filler(2)] });
+    arrange(g, b, { hand: [hazmat('hz-b'), ...filler(2)] });
+    arrange(g, c, { hand: [hazmat('hz-c'), ...filler(2)] });
 
-    const pending = syncOf(b, (d) => d.pendingReaction?.canReact === true);
-    playCard(g, a, atk, hit(b, 'b-red'));
-    await pending;
-
-    const redirect = syncOf(a, (d) => d.turnSubPhase === 'MUST_REDIRECT');
+    const bPending = syncOf(b, (s) => s.pendingReaction?.canReact === true);
+    playCard(g, a, tot, { targetPlayerId: b.info.playerId });
+    await bPending;
+    const redirect = syncOf(a, (s) => s.turnSubPhase === 'MUST_REDIRECT');
     react(g, b, true);
     await redirect;
 
-    // Se redirige hacia C, que también tiene traje: la jugada se resuelve de inmediato.
-    const cSync = syncOf(c, (d) => d.me.body[0]?.status === 'INFECTED');
-    const aDone = syncOf(a, (d) => d.turnState.currentPlayerId === b.info.playerId);
-    playCard(g, a, atk, hit(c, 'c-red'));
-    const cDto = await cSync;
-    const aDto = await aDone;
+    const cPending = syncOf(c, (s) => s.pendingReaction?.canReact === true);
+    playCard(g, a, tot, { targetPlayerId: c.info.playerId });
+    await cPending;
 
-    expect(cDto.pendingReaction).toBeUndefined();
-    expect(ids(cDto.me.hand)).toContain('hz-c'); // conserva su traje: no tuvo oportunidad de usarlo
-    expect(aDto.pendingReaction).toBeUndefined();
+    const aDone = syncOf(a, (s) => s.turnState.currentPlayerId === b.info.playerId);
+    react(g, c, true);
+    const aDto = await aDone;
     expect(aDto.turnSubPhase).toBeUndefined();
-    expect(g.state().pendingReaction).toBeUndefined();
+    expect(aDto.pendingRedirect).toBeUndefined();
+    expect(aDto.pendingReaction).toBeUndefined();
+    expect(aDto.me.hand).toHaveLength(3);
+    expect(aDto.decks.discardPileCount).toBe(3); // 2 trajes + carta atacante
+    expect(aDto.decks.topDiscardCard?.id).toBe('tot');
+    for (const p of g.state().players) expect(p.trickOrTreatCard).toBeNull();
+  });
+
+  it('3 jugadores: tras la cadena B → C, A se autoinfecta sin abrir reacción aunque tenga HAZMAT_SUIT', async () => {
+    const g = await setupGame(3);
+    const [a, b, c] = g.seats as [Seat, Seat, Seat];
+    const atk = virus('RED', 'atk');
+    arrange(g, a, { hand: [atk, hazmat('hz-a'), ...filler(1)], body: [slot('a-red', 'RED')] });
+    arrange(g, b, { hand: [hazmat('hz-b'), ...filler(2)], body: [slot('b-red', 'RED')] });
+    arrange(g, c, { hand: [hazmat('hz-c'), ...filler(2)], body: [slot('c-red', 'RED')] });
+
+    const bPending = syncOf(b, (s) => s.pendingReaction?.canReact === true);
+    playCard(g, a, atk, hit(b, 'b-red'));
+    await bPending;
+    const redirect1 = syncOf(a, (s) => s.turnSubPhase === 'MUST_REDIRECT');
+    react(g, b, true);
+    await redirect1;
+
+    const cPending = syncOf(c, (s) => s.pendingReaction?.canReact === true);
+    playCard(g, a, atk, hit(c, 'c-red'));
+    await cPending;
+    const redirect2 = syncOf(a, (s) => s.pendingRedirect?.excludedPlayerIds.length === 2);
+    react(g, c, true);
+    expect((await redirect2).pendingRedirect?.excludedPlayerIds).toEqual([
+      b.info.playerId,
+      c.info.playerId,
+    ]);
+
+    const aDone = syncOf(a, (s) => s.turnState.currentPlayerId === b.info.playerId);
+    playCard(g, a, atk, hit(a, 'a-red'));
+    const doneDto = await aDone;
+    expect(doneDto.pendingReaction).toBeUndefined();
+    expect(doneDto.me.body[0]?.status).toBe('INFECTED');
+    expect(ids(doneDto.me.hand)).toContain('hz-a');
   });
 
   it('un defensor que se desconecta equivale a useHazmat: false', async () => {

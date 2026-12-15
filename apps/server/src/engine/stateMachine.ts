@@ -389,6 +389,7 @@ function openReaction(
   target: PlayCardTarget,
   defenderIds: string[],
   ctx: EngineContext,
+  excludedPlayerIds?: readonly string[],
 ): GameState {
   const next = cloneState(state);
   const actor = requirePlayer(next, actorId);
@@ -403,7 +404,8 @@ function openReaction(
     attackCard: card,
     target,
     expiresAt: now + (ctx.reactionTimeoutMs ?? HAZMAT_REACTION_TIMEOUT_MS),
-    isRedirected: false,
+    isRedirected: excludedPlayerIds !== undefined,
+    ...(excludedPlayerIds ? { excludedPlayerIds: [...excludedPlayerIds] } : {}),
     openedAt: now,
     responses: {},
   };
@@ -449,10 +451,20 @@ export function processAction(
   const { cardId, target } = action.payload;
   const card = requirePlayer(state, actorId).hand.find((c) => c.id === cardId) as Card;
 
-  // Regla de No Encadenamiento: una jugada redirigida se resuelve sin ventana de reacción.
+  // Defensas encadenadas (SPEC §7.5.4): una jugada redirigida también puede abrir ventana de
+  // reacción si el nuevo objetivo incluye a otro rival con HAZMAT_SUIT. El atacante nunca es
+  // defensor (findHazmatDefenders solo considera rivales), y los excluidos se acumulan.
   if (state.turnSubPhase === 'MUST_REDIRECT') {
+    const excluded = [...(state.pendingRedirect?.excludedPlayerIds ?? [])];
     const base = cloneState(state);
     leaveRedirect(base);
+    const redirectDefenders = findHazmatDefenders(base, actorId, card, target);
+    if (redirectDefenders.length > 0) {
+      return {
+        ok: true,
+        state: openReaction(base, actorId, card, target, redirectDefenders, ctx, excluded),
+      };
+    }
     return { ok: true, state: executePlay(base, actorId, card, target, ctx) };
   }
 
@@ -505,7 +517,9 @@ function resolvePendingReaction(state: GameState, ctx: EngineContext): GameState
     return executePlay(next, attackerId, attackCard, target, ctx, { protectedPlayerIds: blockers });
   }
 
-  const candidates = enumerateRedirectTargets(next, attackerId, attackCard, blockers);
+  // Acumula los excluidos de defensas previas con los nuevos bloqueos (sin duplicados).
+  const excluded = [...new Set([...(pending.excludedPlayerIds ?? []), ...blockers])];
+  const candidates = enumerateRedirectTargets(next, attackerId, attackCard, excluded);
   if (candidates.length === 0) return annulPlay(next, attackerId, attackCard, target, ctx);
 
   if (
@@ -516,7 +530,7 @@ function resolvePendingReaction(state: GameState, ctx: EngineContext): GameState
     next.resumeSubPhase = next.turnSubPhase;
   }
   next.turnSubPhase = 'MUST_REDIRECT';
-  next.pendingRedirect = { card: attackCard, excludedPlayerIds: blockers, isRedirected: true };
+  next.pendingRedirect = { card: attackCard, excludedPlayerIds: excluded, isRedirected: true };
   next.lastActivityTimestamp = ctx.now();
   return next;
 }

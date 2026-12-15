@@ -540,7 +540,7 @@ describe('HAZMAT_SUIT contra jugadas dirigidas', () => {
     expect(next.turnState.currentPlayerId).toBe('B');
   });
 
-  it('no se puede encadenar un segundo HAZMAT_SUIT sobre la redirección', () => {
+  it('defensas encadenadas: la redirección hacia otro rival con traje abre una nueva reacción', () => {
     const atk = virus('RED', 'atk');
     const s = mkState([
       { id: 'A', hand: [atk, ...filler(2)] },
@@ -553,11 +553,206 @@ describe('HAZMAT_SUIT contra jugadas dirigidas', () => {
       { targetPlayerId: 'C', targetSlotId: 'c-red' },
     ]);
 
-    const next = ok(play(mid, 'A', atk, { targetPlayerId: 'C', targetSlotId: 'c-red' }));
-    expect(next.pendingReaction).toBeUndefined(); // C tiene traje pero no puede responder
-    expect(slotOf(next, 'C', 'c-red')?.status).toBe('INFECTED');
-    expect(handIds(next, 'C')).toContain('hz-c');
+    const reacting = ok(play(mid, 'A', atk, { targetPlayerId: 'C', targetSlotId: 'c-red' }));
+    expect(reacting.pendingReaction).toMatchObject({
+      attackerId: 'A',
+      defenderIds: ['C'],
+      isRedirected: true,
+      excludedPlayerIds: ['B'],
+    });
+    expect(reacting.turnSubPhase).toBeUndefined();
+    expect(reacting.pendingRedirect).toBeUndefined();
+
+    // Si C no usa el traje, la jugada redirigida se ejecuta con normalidad.
+    const declined = ok(react(reacting, 'C', false));
+    expect(slotOf(declined, 'C', 'c-red')?.status).toBe('INFECTED');
+    expect(handIds(declined, 'C')).toContain('hz-c');
+    expect(declined.turnState.currentPlayerId).toBe('B');
+  });
+
+  it('cadena B → C → D: ambos trajes se acumulan en excludedPlayerIds y A solo puede ir a D', () => {
+    const tot = treat('TRICK_OR_TREAT', 'tot');
+    const s = mkState([
+      { id: 'A', hand: [tot, ...filler(2)] },
+      { id: 'B', hand: [hazmat('hz-b'), ...filler(2)] },
+      { id: 'C', hand: [hazmat('hz-c'), ...filler(2)] },
+      { id: 'D', hand: filler(3) },
+    ]);
+    const afterB = ok(react(ok(play(s, 'A', tot, { targetPlayerId: 'B' })), 'B', true));
+    expect(afterB.pendingRedirect?.excludedPlayerIds).toEqual(['B']);
+
+    const reacting = ok(play(afterB, 'A', tot, { targetPlayerId: 'C' }));
+    expect(reacting.pendingReaction).toMatchObject({
+      defenderIds: ['C'],
+      isRedirected: true,
+      excludedPlayerIds: ['B'],
+    });
+
+    const afterC = ok(react(reacting, 'C', true));
+    expect(afterC.pendingReaction).toBeUndefined();
+    expect(afterC.turnSubPhase).toBe('MUST_REDIRECT');
+    expect(afterC.pendingRedirect).toEqual({
+      card: tot,
+      excludedPlayerIds: ['B', 'C'],
+      isRedirected: true,
+    });
+    expect(discardIds(afterC)).toEqual(['hz-b', 'hz-c']);
+    expect(enumerateRedirectTargets(afterC, 'A', tot, ['B', 'C'])).toEqual([
+      { targetPlayerId: 'D' },
+    ]);
+    expect(errorCode(play(afterC, 'A', tot, { targetPlayerId: 'B' }))).toBe('EXCLUDED_TARGET');
+    expect(errorCode(play(afterC, 'A', tot, { targetPlayerId: 'C' }))).toBe('EXCLUDED_TARGET');
+
+    const done = ok(play(afterC, 'A', tot, { targetPlayerId: 'D' }));
+    expect(player(done, 'D').trickOrTreatCard?.id).toBe('tot');
+    expect(done.pendingRedirect).toBeUndefined();
+    expect(done.turnState.currentPlayerId).toBe('B');
+  });
+
+  it('cadena con MEDICAL_ERROR: B y C se protegen y A solo puede redirigir a D', () => {
+    const me = treat('MEDICAL_ERROR', 'me');
+    const s = mkState([
+      { id: 'A', hand: [me, ...filler(2)], body: [slot('a-green', 'GREEN')] },
+      { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [slot('b-red', 'RED')] },
+      { id: 'C', hand: [hazmat('hz-c'), ...filler(2)], body: [slot('c-blue', 'BLUE')] },
+      { id: 'D', hand: filler(3), body: [slot('d-yel', 'YELLOW')] },
+    ]);
+    const afterB = ok(react(ok(play(s, 'A', me, { targetPlayerId: 'B' })), 'B', true));
+    const afterC = ok(react(ok(play(afterB, 'A', me, { targetPlayerId: 'C' })), 'C', true));
+    expect(afterC.pendingRedirect?.excludedPlayerIds).toEqual(['B', 'C']);
+    expect(enumerateRedirectTargets(afterC, 'A', me, ['B', 'C'])).toEqual([
+      { targetPlayerId: 'D' },
+    ]);
+  });
+
+  it('3 jugadores: si B y C se protegen en cadena de TRICK_OR_TREAT no quedan objetivos y se descarta', () => {
+    const tot = treat('TRICK_OR_TREAT', 'tot');
+    const s = mkState([
+      { id: 'A', hand: [tot, ...filler(2)] },
+      { id: 'B', hand: [hazmat('hz-b'), ...filler(2)] },
+      { id: 'C', hand: [hazmat('hz-c'), ...filler(2)] },
+    ]);
+    const afterB = ok(react(ok(play(s, 'A', tot, { targetPlayerId: 'B' })), 'B', true));
+    expect(afterB.turnSubPhase).toBe('MUST_REDIRECT');
+    const reacting = ok(play(afterB, 'A', tot, { targetPlayerId: 'C' }));
+    const next = ok(react(reacting, 'C', true));
+
+    expect(next.pendingReaction).toBeUndefined();
+    expect(next.pendingRedirect).toBeUndefined();
+    expect(next.turnSubPhase).toBeUndefined();
+    expect(discardIds(next)).toEqual(['hz-b', 'hz-c', 'tot']);
+    expect(player(next, 'A').trickOrTreatCard).toBeNull();
+    expect(player(next, 'B').trickOrTreatCard).toBeNull();
+    expect(player(next, 'C').trickOrTreatCard).toBeNull();
+    expect(player(next, 'A').hand).toHaveLength(3);
+    expect(player(next, 'B').hand).toHaveLength(2);
+    expect(player(next, 'C').hand).toHaveLength(2);
     expect(next.turnState.currentPlayerId).toBe('B');
+  });
+
+  it('3 jugadores: tras B y C en cadena, A queda obligado a autoinfectarse y su HAZMAT_SUIT no abre reacción', () => {
+    const atk = virus('RED', 'atk');
+    const s = mkState([
+      { id: 'A', hand: [atk, hazmat('hz-a'), ...filler(1)], body: [slot('a-red', 'RED')] },
+      { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [slot('b-red', 'RED')] },
+      { id: 'C', hand: [hazmat('hz-c'), ...filler(2)], body: [slot('c-red', 'RED')] },
+    ]);
+    const afterB = ok(react(ok(play(s, 'A', atk, hitB)), 'B', true));
+    const reacting = ok(play(afterB, 'A', atk, { targetPlayerId: 'C', targetSlotId: 'c-red' }));
+    expect(reacting.pendingReaction?.defenderIds).toEqual(['C']);
+    const afterC = ok(react(reacting, 'C', true));
+
+    expect(afterC.turnSubPhase).toBe('MUST_REDIRECT');
+    expect(afterC.pendingRedirect?.excludedPlayerIds).toEqual(['B', 'C']);
+    expect(enumerateRedirectTargets(afterC, 'A', atk, ['B', 'C'])).toEqual([
+      { targetPlayerId: 'A', targetSlotId: 'a-red' },
+    ]);
+
+    const done = ok(play(afterC, 'A', atk, { targetPlayerId: 'A', targetSlotId: 'a-red' }));
+    expect(done.pendingReaction).toBeUndefined(); // A no se autoprotege
+    expect(slotOf(done, 'A', 'a-red')?.status).toBe('INFECTED');
+    expect(handIds(done, 'A')).toContain('hz-a');
+    expect(slotOf(done, 'B', 'b-red')?.status).toBe('HEALTHY');
+    expect(slotOf(done, 'C', 'c-red')?.status).toBe('HEALTHY');
+    expect(done.turnState.currentPlayerId).toBe('B');
+  });
+
+  it('TRANSPLANT: B protegido y luego C protegido al redirigir hacia C y D acumula [B, C]', () => {
+    const tp = treat('TRANSPLANT', 'tp');
+    const s = mkState([
+      { id: 'A', hand: [tp, ...filler(2)], body: [slot('a-blue', 'BLUE')] },
+      { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [slot('b-red', 'RED')] },
+      { id: 'C', hand: [hazmat('hz-c'), ...filler(2)], body: [slot('c-yel', 'YELLOW')] },
+      { id: 'D', hand: filler(3), body: [slot('d-grn', 'GREEN')] },
+    ]);
+    const toBD = {
+      firstPlayerId: 'B',
+      firstSlotId: 'b-red',
+      secondPlayerId: 'D',
+      secondSlotId: 'd-grn',
+    };
+    const toCD = {
+      firstPlayerId: 'C',
+      firstSlotId: 'c-yel',
+      secondPlayerId: 'D',
+      secondSlotId: 'd-grn',
+    };
+    const afterB = ok(react(ok(play(s, 'A', tp, toBD)), 'B', true));
+    expect(afterB.pendingRedirect?.excludedPlayerIds).toEqual(['B']);
+
+    const reacting = ok(play(afterB, 'A', tp, toCD));
+    expect(reacting.pendingReaction).toMatchObject({
+      defenderIds: ['C'],
+      isRedirected: true,
+      excludedPlayerIds: ['B'],
+    });
+    const afterC = ok(react(reacting, 'C', true));
+    expect(afterC.pendingRedirect?.excludedPlayerIds).toEqual(['B', 'C']);
+    expect(errorCode(play(afterC, 'A', tp, toCD))).toBe('EXCLUDED_TARGET');
+    expect(enumerateRedirectTargets(afterC, 'A', tp, ['B', 'C'])).toEqual([
+      {
+        firstPlayerId: 'A',
+        firstSlotId: 'a-blue',
+        secondPlayerId: 'D',
+        secondSlotId: 'd-grn',
+      },
+    ]);
+  });
+
+  it('ALIEN_TRANSPLANT: B protegido y luego C protegido al redirigir hacia C y D acumula [B, C]', () => {
+    const at = treat('ALIEN_TRANSPLANT', 'at');
+    const s = mkState([
+      { id: 'A', hand: [at, ...filler(2)], body: [slot('a-blue', 'BLUE')] },
+      { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [slot('b-red', 'RED')] },
+      { id: 'C', hand: [hazmat('hz-c'), ...filler(2)], body: [slot('c-yel', 'YELLOW')] },
+      { id: 'D', hand: filler(3), body: [slot('d-grn', 'GREEN')] },
+    ]);
+    const toBD = {
+      sourcePlayerId: 'B',
+      sourceSlotId: 'b-red',
+      targetPlayerId: 'D',
+      targetSlotId: 'd-grn',
+    };
+    const toCD = {
+      sourcePlayerId: 'C',
+      sourceSlotId: 'c-yel',
+      targetPlayerId: 'D',
+      targetSlotId: 'd-grn',
+    };
+    const afterB = ok(react(ok(play(s, 'A', at, toBD)), 'B', true));
+    expect(afterB.pendingRedirect?.excludedPlayerIds).toEqual(['B']);
+    const reacting = ok(play(afterB, 'A', at, toCD));
+    expect(reacting.pendingReaction?.defenderIds).toEqual(['C']);
+    const afterC = ok(react(reacting, 'C', true));
+    expect(afterC.pendingRedirect?.excludedPlayerIds).toEqual(['B', 'C']);
+    expect(enumerateRedirectTargets(afterC, 'A', at, ['B', 'C'])).toEqual([
+      {
+        sourcePlayerId: 'A',
+        sourceSlotId: 'a-blue',
+        targetPlayerId: 'D',
+        targetSlotId: 'd-grn',
+      },
+    ]);
   });
 
   it('la autoinfección tampoco abre ventana aunque otro rival tenga traje', () => {
@@ -750,7 +945,11 @@ describe('HAZMAT_SUIT dentro de OVERTIME y timeout de MUST_REDIRECT', () => {
     expect(mid.turnSubPhase).toBe('MUST_REDIRECT');
     expect(mid.remainingPlays).toBe(2);
 
-    const next = ok(play(mid, 'A', atk, { targetPlayerId: 'C', targetSlotId: 'c-red' }));
+    // C también tiene traje: la redirección abre una nueva ventana (defensas encadenadas).
+    const reacting = ok(play(mid, 'A', atk, { targetPlayerId: 'C', targetSlotId: 'c-red' }));
+    expect(reacting.pendingReaction).toMatchObject({ defenderIds: ['C'], excludedPlayerIds: ['B'] });
+    expect(reacting.turnSubPhase).toBe('OVERTIME');
+    const next = ok(react(reacting, 'C', false));
     expect(next.pendingReaction).toBeUndefined();
     expect(next.turnSubPhase).toBe('OVERTIME');
     expect(next.remainingPlays).toBe(1);
