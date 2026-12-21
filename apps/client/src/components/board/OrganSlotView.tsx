@@ -16,6 +16,8 @@ interface OrganSlotViewProps {
   slot: OrganSlot;
   highlight?: SlotHighlight;
   onClick?: () => void;
+  /** Salas grandes (7–12 jugadores): versión reducida del órgano. Por defecto `false` (diseño original). */
+  compact?: boolean;
 }
 
 const HIGHLIGHT_CLASSES: Record<SlotHighlight, string> = {
@@ -26,7 +28,12 @@ const HIGHLIGHT_CLASSES: Record<SlotHighlight, string> = {
 };
 
 /** Órgano en mesa: carta base + modificadores apilados (virus/medicinas) + insignia de estado. */
-export function OrganSlotView({ slot, highlight = 'none', onClick }: OrganSlotViewProps) {
+export function OrganSlotView({
+  slot,
+  highlight = 'none',
+  onClick,
+  compact = false,
+}: OrganSlotViewProps) {
   const status = STATUS_META[slot.status];
   const StatusIcon = status.Icon;
   const clickable = Boolean(onClick) && highlight !== 'dim' && highlight !== 'none';
@@ -64,13 +71,17 @@ export function OrganSlotView({ slot, highlight = 'none', onClick }: OrganSlotVi
           : undefined
       }
       whileHover={clickable ? { scale: 1.05 } : undefined}
-      className={`relative flex flex-col items-center gap-1.5 rounded-2xl border-2 p-2 transition-colors ${HIGHLIGHT_CLASSES[highlight]} ${accent} ${
-        clickable ? 'cursor-pointer' : ''
+      className={`relative flex flex-col items-center rounded-2xl border-2 transition-colors ${
+        compact ? 'shrink-0 gap-1 p-1' : 'gap-1.5 p-2'
+      } ${HIGHLIGHT_CLASSES[highlight]} ${accent} ${clickable ? 'cursor-pointer' : ''} ${
+        compact && clickable
+          ? 'touch-manipulation [-webkit-tap-highlight-color:transparent]'
+          : ''
       }`}
     >
       <div className="flex items-end gap-1">
-        <CardView card={slot.organCard} size="sm" />
-        <div className="flex min-h-14 flex-col-reverse gap-1">
+        <CardView card={slot.organCard} size={compact ? 'xs' : 'sm'} />
+        <div className={`flex flex-col-reverse gap-1 ${compact ? '' : 'min-h-14'}`}>
           <AnimatePresence initial={false}>
             {slot.modifiers.map((mod) => (
               <motion.div
@@ -88,33 +99,41 @@ export function OrganSlotView({ slot, highlight = 'none', onClick }: OrganSlotVi
 
       <div className="flex flex-wrap items-center justify-center gap-1">
         <span
-          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${status.badge}`}
+          className={`inline-flex items-center gap-1 rounded-full border font-bold ${
+            compact ? 'px-1.5 py-px text-[10px]' : 'px-2 py-0.5 text-[11px]'
+          } ${status.badge}`}
         >
-          <StatusIcon size={12} />
+          <StatusIcon size={compact ? 11 : 12} />
           {status.label}
         </span>
         {bionic && (
           <span
             title={VARIANT_META.BIONIC.label}
-            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${VARIANT_META.BIONIC.badge}`}
+            className={`inline-flex items-center gap-1 rounded-full border font-bold ${
+              compact ? 'px-1.5 py-px text-[10px]' : 'px-2 py-0.5 text-[11px]'
+            } ${VARIANT_META.BIONIC.badge}`}
           >
-            <Cpu size={12} /> Biónico
+            <Cpu size={compact ? 11 : 12} /> Biónico
           </span>
         )}
         {mutant && (
           <span
             title={VARIANT_META.MUTANT.label}
-            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${VARIANT_META.MUTANT.badge}`}
+            className={`inline-flex items-center gap-1 rounded-full border font-bold ${
+              compact ? 'px-1.5 py-px text-[10px]' : 'px-2 py-0.5 text-[11px]'
+            } ${VARIANT_META.MUTANT.badge}`}
           >
-            <Flame size={12} /> Mutante
+            <Flame size={compact ? 11 : 12} /> Mutante
           </span>
         )}
         {evolved && (
           <span
             title={VARIANT_META.EVOLVED.label}
-            className={`inline-flex animate-pulse items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${VARIANT_META.EVOLVED.badge}`}
+            className={`inline-flex animate-pulse items-center gap-1 rounded-full border font-bold ${
+              compact ? 'px-1.5 py-px text-[10px]' : 'px-2 py-0.5 text-[11px]'
+            } ${VARIANT_META.EVOLVED.badge}`}
           >
-            <Zap size={12} /> Evolucionado
+            <Zap size={compact ? 11 : 12} /> Evolucionado
           </span>
         )}
       </div>

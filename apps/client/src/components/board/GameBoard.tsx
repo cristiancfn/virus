@@ -268,6 +268,10 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
     });
   };
 
+  // Salas grandes (7–12 jugadores, SPEC §9.4): rivales en grilla densa (md+) o fila deslizable (móvil).
+  // Con 2–6 jugadores el layout original se mantiene intacto.
+  const isLargeRoom = game.opponents.length >= 6;
+
   const opponentCols =
     game.opponents.length <= 1
       ? 'grid-cols-1'
@@ -289,7 +293,11 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
 
         <section
           id="opponents-zone"
-          className={`mx-auto grid w-full max-w-7xl gap-3 ${opponentCols}`}
+          className={
+            isLargeRoom
+              ? 'scroll-thin mx-auto flex w-full max-w-7xl snap-x snap-mandatory gap-2 overflow-x-auto px-1 pb-2 pt-1 md:grid md:grid-cols-3 md:gap-3 md:overflow-visible md:px-0 md:pb-0 md:pt-0 lg:grid-cols-4'
+              : `mx-auto grid w-full max-w-7xl gap-3 ${opponentCols}`
+          }
           aria-label="Rivales"
         >
           {game.opponents.map((opponent) => (
@@ -301,6 +309,7 @@ function BoardInner({ game }: { game: ClientGameStateDTO }) {
               onSelectPlayer={() => handleSelectPlayer(opponent)}
               getSlotHighlight={getSlotHighlight}
               onSlotClick={handleSlotClick}
+              compact={isLargeRoom}
             />
           ))}
         </section>

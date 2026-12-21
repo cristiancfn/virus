@@ -9,7 +9,9 @@ import {
   LogIn,
   Plus,
   ShieldPlus,
+  Minus,
   Timer,
+  Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -30,6 +32,11 @@ const DEFAULT_TURN_TIMEOUT = 45;
 const BASE_DECK_SIZE = 68;
 const VIRUS_2_CARDS = 33;
 const HALLOWEEN_CARDS = 12;
+// Cupo de la sala (SPEC §9.1): 2–12 jugadores, default 6. Con 7+ el mazo se duplica automáticamente (§9.2).
+const MIN_PLAYERS = 2;
+const MAX_PLAYERS = 12;
+const DEFAULT_MAX_PLAYERS = 6;
+const DOUBLE_DECK_MIN_PLAYERS = 7;
 
 interface ExpansionToggleProps {
   id: string;
@@ -125,12 +132,17 @@ export function HomeScreen() {
   const [turnTimeout, setTurnTimeout] = useState<number>(DEFAULT_TURN_TIMEOUT);
   const [virus2, setVirus2] = useState(false);
   const [halloween, setHalloween] = useState(false);
+  const [maxPlayers, setMaxPlayers] = useState<number>(DEFAULT_MAX_PLAYERS);
 
   const trimmed = nickname.trim();
   const nicknameValid = trimmed.length >= NICKNAME_MIN && trimmed.length <= NICKNAME_MAX;
   const codeValid = ROOM_CODE_REGEX.test(code);
   const online = connection === 'connected';
   const showNicknameError = touched && !nicknameValid;
+  const deckSize = BASE_DECK_SIZE + (virus2 ? VIRUS_2_CARDS : 0) + (halloween ? HALLOWEEN_CARDS : 0);
+  const showDoubleDeck = maxPlayers >= DOUBLE_DECK_MIN_PLAYERS;
+  const changeMaxPlayers = (value: number) =>
+    setMaxPlayers(Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, Math.round(value))));
 
   const handleCreate = () => {
     setTouched(true);
@@ -138,7 +150,7 @@ export function HomeScreen() {
     const expansions: ExpansionId[] = [];
     if (virus2) expansions.push('VIRUS_2');
     if (halloween) expansions.push('HALLOWEEN');
-    createRoom(trimmed, turnTimeout, expansions);
+    createRoom(trimmed, turnTimeout, expansions, maxPlayers);
   };
 
   const handleJoin = (e: FormEvent) => {
@@ -231,6 +243,51 @@ export function HomeScreen() {
 
         <fieldset className="mt-5">
           <legend className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-slate-200">
+            <Users size={15} className="text-virus-400" /> Máximo de jugadores (al crear sala)
+          </legend>
+          <div className="flex items-center gap-3">
+            <button
+              id="max-players-decrease"
+              type="button"
+              aria-label="Reducir máximo de jugadores"
+              className="btn btn-ghost shrink-0 !px-3 !py-2"
+              disabled={maxPlayers <= MIN_PLAYERS}
+              onClick={() => changeMaxPlayers(maxPlayers - 1)}
+            >
+              <Minus size={16} />
+            </button>
+            <input
+              id="max-players-input"
+              type="range"
+              aria-label="Máximo de jugadores"
+              min={MIN_PLAYERS}
+              max={MAX_PLAYERS}
+              step={1}
+              value={maxPlayers}
+              onChange={(e) => changeMaxPlayers(Number(e.target.value))}
+              className="h-2 min-w-0 flex-1 cursor-pointer accent-emerald-400"
+            />
+            <button
+              id="max-players-increase"
+              type="button"
+              aria-label="Aumentar máximo de jugadores"
+              className="btn btn-ghost shrink-0 !px-3 !py-2"
+              disabled={maxPlayers >= MAX_PLAYERS}
+              onClick={() => changeMaxPlayers(maxPlayers + 1)}
+            >
+              <Plus size={16} />
+            </button>
+            <output
+              id="max-players-value"
+              className="w-8 shrink-0 text-center font-mono text-lg font-bold tabular-nums text-white"
+            >
+              {maxPlayers}
+            </output>
+          </div>
+        </fieldset>
+
+        <fieldset className="mt-5">
+          <legend className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-slate-200">
             <Layers size={15} className="text-pulse-400" /> Expansiones (al crear sala)
           </legend>
           <div className="flex flex-col gap-2">
@@ -260,9 +317,19 @@ export function HomeScreen() {
           <p id="deck-size-hint" className="mt-1.5 text-xs text-slate-400">
             Mazo de la partida:{' '}
             <b className="text-slate-200">
-              {BASE_DECK_SIZE + (virus2 ? VIRUS_2_CARDS : 0) + (halloween ? HALLOWEEN_CARDS : 0)} cartas
+              {deckSize} cartas
             </b>
           </p>
+          {showDoubleDeck && (
+            <p
+              id="double-deck-notice"
+              role="status"
+              className="mt-2 rounded-xl border border-pulse-400/40 bg-pulse-400/10 px-3 py-2 text-xs text-slate-200"
+            >
+              Si inician 7 o más jugadores, el mazo se duplicará automáticamente:{' '}
+              <b className="text-pulse-400">{deckSize * 2} cartas</b> (×2).
+            </p>
+          )}
         </fieldset>
 
         <button

@@ -182,6 +182,15 @@ export function TopBar({ game, onLeave }: TopBarProps) {
               {decks.drawPileCount}
             </p>
           </div>
+          {game.config?.deckMultiplier === 2 && (
+            <span
+              id="deck-multiplier-badge"
+              title="Mazo doble (7 o más jugadores)"
+              className="rounded-full border border-pulse-400/40 bg-pulse-400/10 px-2 py-0.5 text-[10px] font-bold text-pulse-400"
+            >
+              Mazo ×2
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2" title="Pila de descarte">
           <Trash2 size={18} className="text-slate-400" />

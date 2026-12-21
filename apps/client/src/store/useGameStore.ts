@@ -28,8 +28,13 @@ interface GameStore {
   errors: ErrorToast[];
 
   init: () => void;
-  /** `turnTimeoutSeconds`: entero 15–120 elegido por el Host (SPEC §5.1). */
-  createRoom: (nickname: string, turnTimeoutSeconds: number, expansions: ExpansionId[]) => void;
+  /** `turnTimeoutSeconds`: entero 15–120 elegido por el Host (SPEC §5.1). `maxPlayers`: entero 2–12 (SPEC §9.1). */
+  createRoom: (
+    nickname: string,
+    turnTimeoutSeconds: number,
+    expansions: ExpansionId[],
+    maxPlayers: number,
+  ) => void;
   joinRoom: (roomId: string, nickname: string) => void;
   startGame: () => void;
   requestRematch: () => void;
@@ -156,9 +161,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     socket.connect();
   },
 
-  createRoom: (nickname, turnTimeoutSeconds, expansions) => {
+  createRoom: (nickname, turnTimeoutSeconds, expansions, maxPlayers) => {
     pendingNickname = nickname;
-    socket.emit('room:create', { nickname, turnTimeoutSeconds, expansions });
+    socket.emit('room:create', { nickname, turnTimeoutSeconds, expansions, maxPlayers });
   },
 
   joinRoom: (roomId, nickname) => {

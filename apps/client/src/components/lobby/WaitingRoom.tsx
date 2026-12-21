@@ -1,10 +1,24 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, Copy, Cpu, Crown, Flame, LogOut, Play, Timer, UserRound, Users } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Cpu,
+  Crown,
+  Flame,
+  Layers,
+  LogOut,
+  Play,
+  Timer,
+  UserRound,
+  Users,
+} from 'lucide-react';
 import { useGameStore } from '../../store/useGameStore';
 
 const MIN_PLAYERS = 2;
-const MAX_PLAYERS = 6;
+// Mazo doble automático a partir de 7 jugadores (SPEC §9.1).
+const DOUBLE_DECK_MIN_PLAYERS = 7;
+const DEFAULT_MAX_PLAYERS = 6;
 
 export function WaitingRoom() {
   const room = useGameStore((s) => s.room);
@@ -24,6 +38,8 @@ export function WaitingRoom() {
 
   const me = room.players.find((p) => p.playerId === session?.playerId);
   const isHost = me?.isHost ?? false;
+  const maxPlayers = room.config.maxPlayers ?? DEFAULT_MAX_PLAYERS;
+  const isDoubleDeck = room.players.length >= DOUBLE_DECK_MIN_PLAYERS;
   const connectedCount = room.players.filter((p) => p.isConnected).length;
   const canStart = isHost && connectedCount >= MIN_PLAYERS && connection === 'connected';
 
@@ -81,6 +97,14 @@ export function WaitingRoom() {
           >
             <Timer size={13} /> {room.config.turnTimeoutSeconds}s por turno
           </span>
+          {isDoubleDeck && (
+            <span
+              id="double-deck-badge"
+              className="inline-flex items-center gap-1.5 rounded-full border border-pulse-400/50 bg-pulse-400/10 px-3 py-1 text-xs font-semibold text-pulse-400"
+            >
+              <Layers size={13} /> Mazo Doble (×2)
+            </span>
+          )}
           {room.config.expansions?.includes('VIRUS_2') && (
             <span
               id="expansion-virus2-badge"
@@ -104,7 +128,7 @@ export function WaitingRoom() {
             <Users size={16} className="text-virus-400" /> Jugadores
           </h2>
           <span className="rounded-full bg-white/5 px-2.5 py-0.5 font-mono text-xs text-slate-300">
-            {room.players.length}/{MAX_PLAYERS}
+            {room.players.length} / {maxPlayers} jugadores
           </span>
         </div>
 

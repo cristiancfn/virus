@@ -429,10 +429,11 @@ function knownCards(game: ClientGameStateDTO): Card[] {
 
 /**
  * Descompone un id del mazo (`organ-red-03`, `v2-virus-red-45`, `v2-treatment-hazmat_suit-90`,
- * `hw-organ-mutant-101`, `hw-treatment-color_thief-red-110`).
+ * `hw-organ-mutant-101`, `hw-treatment-color_thief-red-110`). En mazo doble (SPEC §9.2) la segunda
+ * copia agrega el sufijo `-d2` (`organ-red-03-d2`, `hw-organ-mutant-101-d2`), que se ignora aquí.
  */
 function parseCardId(cardId: string): { isV2: boolean; kind: string; sub: string } {
-  const parts = cardId.split('-');
+  const parts = cardId.replace(/-d2$/, '').split('-');
   const isV2 = parts[0] === 'v2';
   const isExpansion = isV2 || parts[0] === 'hw';
   const rest = isExpansion ? parts.slice(1) : parts;
