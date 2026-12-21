@@ -50,11 +50,13 @@ function badTarget(what: string): never {
 }
 
 /**
- * TRICK_OR_TREAT (SPEC §8.5.1): si quien juega una carta que cura, vacuna o inmuniza lleva
- * `trickOrTreatCard` y el órgano pertenece a otro jugador, la carta se transfiere a ese jugador.
+ * TRICK_OR_TREAT (SPEC §8.5.1 / §9.3): si quien juega una carta que cura, vacuna o inmuniza lleva
+ * `trickOrTreatCard` y el órgano pertenece a otro jugador, la carta se transfiere a ese jugador
+ * únicamente si este no porta ya otra (mazo doble: nunca se sobrescribe ni se pierde ninguna carta).
  */
 function transferTrickOrTreat(actor: ServerPlayer, owner: ServerPlayer): void {
   if (owner.playerId === actor.playerId || !actor.trickOrTreatCard) return;
+  if (owner.trickOrTreatCard !== null) return;
   owner.trickOrTreatCard = actor.trickOrTreatCard;
   actor.trickOrTreatCard = null;
 }

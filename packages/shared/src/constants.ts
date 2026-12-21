@@ -19,11 +19,21 @@ export const LATEX_GLOVE_REFILL = 3;
 /** Duración de la ventana de reacción de HAZMAT_SUIT (SPEC §7.5.4). */
 export const HAZMAT_REACTION_TIMEOUT_MS = 12_000;
 
+/** Cupo por defecto de una sala (SPEC §9.1). */
+export const DEFAULT_MAX_PLAYERS = 6;
+/** Tope máximo permitido de jugadores por sala (SPEC §9.1). */
+export const MAX_PLAYERS = 12;
+export const MAX_PLAYERS_LIMIT = MAX_PLAYERS;
+export const MIN_PLAYERS = 2;
+/** Con este número de jugadores (o más) el servidor activa el mazo doble (SPEC §9.1). */
+export const DOUBLE_DECK_MIN_PLAYERS = 7;
+
 export const DEFAULT_CONFIG = {
-  minPlayers: 2,
-  maxPlayers: 6,
+  minPlayers: MIN_PLAYERS,
+  maxPlayers: DEFAULT_MAX_PLAYERS,
   organsToWin: 4,
   turnTimeoutSeconds: 45,
+  deckMultiplier: 1,
 } as const;
 
 export const MIN_TURN_TIMEOUT_SECONDS = 15;
@@ -100,9 +110,13 @@ export const HALLOWEEN_TREATMENT_COMPOSITION: ReadonlyArray<{
  * - Sin expansiones: exactamente 68 cartas (todas `variant: 'NORMAL'`).
  * - Con `'VIRUS_2'`: añade las 33 cartas de la expansión (101 en total).
  * - Con `'HALLOWEEN'`: añade las 12 cartas de la expansión (80 sola, 113 con `'VIRUS_2'`).
+ * - Con `deckMultiplier === 2` (SPEC §9.2): concatena una segunda copia exacta con ids `<id>-d2`.
  * Determinista: el barajado (Fisher-Yates) es responsabilidad del motor.
  */
-  export function createDeck(expansions: readonly ExpansionId[] = []): Card[] {
+  export function createDeck(
+    expansions: readonly ExpansionId[] = [],
+    deckMultiplier: 1 | 2 = 1,
+  ): Card[] {
     const cards: Card[] = [];
     let seq = 0;
     const push = (card: Omit<Card, 'id'>, prefix: string): void => {
@@ -347,6 +361,11 @@ export const HALLOWEEN_TREATMENT_COMPOSITION: ReadonlyArray<{
       if (cards.length !== expected) {
         throw new Error(`Deck invariant violated: expected ${expected}, got ${cards.length}`);
       }
+    }
+
+    if (deckMultiplier === 2) {
+      const copy = cards.map((card) => ({ ...card, id: `${card.id}-d2` }));
+      return [...cards, ...copy];
     }
 
     return cards;

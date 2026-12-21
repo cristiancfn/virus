@@ -91,6 +91,8 @@ export function buildClientState(
     config: {
       turnTimeoutSeconds: gameState.config.turnTimeoutSeconds,
       expansions: [...gameState.config.expansions],
+      maxPlayers: gameState.config.maxPlayers,
+      deckMultiplier: gameState.config.deckMultiplier,
     },
     turnState: {
       currentPlayerId: gameState.turnState.currentPlayerId,

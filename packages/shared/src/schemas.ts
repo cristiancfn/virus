@@ -4,6 +4,9 @@ import {
   ROOM_CODE_LENGTH,
   MAX_DISCARD_CARDS,
   DEFAULT_CONFIG,
+  DEFAULT_MAX_PLAYERS,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
   MIN_TURN_TIMEOUT_SECONDS,
   MAX_TURN_TIMEOUT_SECONDS,
 } from './constants';
@@ -84,6 +87,7 @@ export const roomCreatePayloadSchema = z
   .object({
     nickname: nicknameSchema,
     turnTimeoutSeconds: turnTimeoutSecondsSchema.default(DEFAULT_CONFIG.turnTimeoutSeconds),
+    maxPlayers: z.number().int().min(MIN_PLAYERS).max(MAX_PLAYERS).default(DEFAULT_MAX_PLAYERS),
     expansions: z
       .array(expansionIdSchema)
       .max(2)

@@ -101,6 +101,7 @@ function mkState(specs: PlayerSpec[]): GameState {
     config: {
       minPlayers: 2,
       maxPlayers: 6,
+      deckMultiplier: 1,
       organsToWin: 4,
       turnTimeoutSeconds: 45,
       expansions: ['HALLOWEEN'],

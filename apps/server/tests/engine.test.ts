@@ -95,7 +95,7 @@ function mkState(
     roomId: 'ROOM01',
     status: 'IN_PROGRESS',
     lastActivityTimestamp: 0,
-    config: { minPlayers: 2, maxPlayers: 6, organsToWin: 4, turnTimeoutSeconds: 45, expansions: [] },
+    config: { minPlayers: 2, maxPlayers: 6, organsToWin: 4, turnTimeoutSeconds: 45, expansions: [], deckMultiplier: 1 },
     turnState: {
       currentPlayerId: specs[0]!.id,
       turnOrder: specs.map((s) => s.id),

@@ -94,6 +94,7 @@ function mkState(specs: PlayerSpec[], opts: { drawPile?: Card[]; discardPile?: C
     config: {
       minPlayers: 2,
       maxPlayers: 6,
+      deckMultiplier: 1,
       organsToWin: 4,
       turnTimeoutSeconds: 45,
       expansions: ['VIRUS_2'],
@@ -741,6 +742,7 @@ describe('Sanitizer y rematch con expansiones', () => {
     expect(manager.toRoomUpdated(created.room).config).toEqual({
       turnTimeoutSeconds: 45,
       expansions: ['VIRUS_2'],
+      maxPlayers: 6,
     });
     const plain = manager.createRoom('Otro', 'sock-9');
     if (!plain.ok) throw new Error('createRoom failed');

@@ -10,6 +10,8 @@ import type {
 } from '@virus/shared';
 import {
   DEFAULT_CONFIG,
+  DOUBLE_DECK_MIN_PLAYERS,
+  MAX_PLAYERS,
   HAND_SIZE,
   HAZMAT_REACTION_TIMEOUT_MS,
   LATEX_GLOVE_REFILL,
@@ -85,20 +87,22 @@ export function createInitialGameState(
   roomId: string,
   players: readonly NewPlayerInput[],
   ctx: EngineContext = defaultContext,
-  options: { turnTimeoutSeconds?: number; expansions?: ExpansionId[] } = {},
+  options: {
+    turnTimeoutSeconds?: number;
+    expansions?: ExpansionId[];
+    maxPlayers?: number;
+    deckMultiplier?: 1 | 2;
+  } = {},
 ): GameState {
-  if (
-    players.length < DEFAULT_CONFIG.minPlayers ||
-    players.length > DEFAULT_CONFIG.maxPlayers
-  ) {
-    throw new Error(
-      `Se requieren entre ${DEFAULT_CONFIG.minPlayers} y ${DEFAULT_CONFIG.maxPlayers} jugadores.`,
-    );
+  if (players.length < DEFAULT_CONFIG.minPlayers || players.length > MAX_PLAYERS) {
+    throw new Error(`Se requieren entre ${DEFAULT_CONFIG.minPlayers} y ${MAX_PLAYERS} jugadores.`);
   }
 
   const expansions = [...new Set(options.expansions ?? [])];
+  const deckMultiplier: 1 | 2 =
+    options.deckMultiplier ?? (players.length >= DOUBLE_DECK_MIN_PLAYERS ? 2 : 1);
   let decks: GameState['decks'] = {
-    drawPile: createShuffledDeck(ctx.rng, expansions),
+    drawPile: createShuffledDeck(ctx.rng, expansions, deckMultiplier),
     discardPile: [],
     quarantinePile: [],
   };
@@ -126,6 +130,8 @@ export function createInitialGameState(
     lastActivityTimestamp: now,
     config: {
       ...DEFAULT_CONFIG,
+      maxPlayers: Math.max(options.maxPlayers ?? DEFAULT_CONFIG.maxPlayers, players.length),
+      deckMultiplier,
       turnTimeoutSeconds: options.turnTimeoutSeconds ?? DEFAULT_CONFIG.turnTimeoutSeconds,
       expansions,
     },

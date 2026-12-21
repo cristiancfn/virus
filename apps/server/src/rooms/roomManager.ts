@@ -8,6 +8,8 @@ import type {
 } from '@virus/shared';
 import {
   DEFAULT_CONFIG,
+  DEFAULT_MAX_PLAYERS,
+  DOUBLE_DECK_MIN_PLAYERS,
   GC_ALL_DISCONNECTED_MS,
   GC_IDLE_MS,
   GC_INTERVAL_MS,
@@ -130,6 +132,7 @@ export class RoomManager {
       config: {
         turnTimeoutSeconds: room.state.config.turnTimeoutSeconds,
         expansions: [...room.state.config.expansions],
+        maxPlayers: room.state.config.maxPlayers,
       },
       players: room.state.players.map((p) => ({
         playerId: p.playerId,
@@ -176,6 +179,7 @@ export class RoomManager {
     socketId: string,
     turnTimeoutSeconds: number = DEFAULT_CONFIG.turnTimeoutSeconds,
     expansions: ExpansionId[] = [],
+    maxPlayers: number = DEFAULT_MAX_PLAYERS,
   ): RoomResult<{ room: Room; player: ServerPlayer }> {
     const roomId = this.generateRoomCode();
     if (!roomId) return fail('ROOM_CODE_EXHAUSTED', 'No se pudo generar un código de sala.');
@@ -188,7 +192,13 @@ export class RoomManager {
         roomId,
         status: 'WAITING',
         lastActivityTimestamp: this.now(),
-        config: { ...DEFAULT_CONFIG, turnTimeoutSeconds, expansions: [...new Set(expansions)] },
+        config: {
+          ...DEFAULT_CONFIG,
+          turnTimeoutSeconds,
+          expansions: [...new Set(expansions)],
+          maxPlayers,
+          deckMultiplier: 1,
+        },
         turnState: {
           currentPlayerId: '',
           turnOrder: [],
@@ -458,6 +468,10 @@ export class RoomManager {
       requiredStatus === 'FINISHED' ? room.state.turnState.turnOrder : [],
     );
 
+    // SPEC §9.1: mazo doble automático a partir de 7 jugadores que arrancan la partida.
+    const deckMultiplier: 1 | 2 = connected.length >= DOUBLE_DECK_MIN_PLAYERS ? 2 : 1;
+    const maxPlayers = room.state.config.maxPlayers;
+
     room.state = createInitialGameState(
       room.roomId,
       seating.map((p) => ({
@@ -473,6 +487,8 @@ export class RoomManager {
         turnTimeoutSeconds: room.state.config.turnTimeoutSeconds,
         // La revancha conserva las expansiones: mazo completo regenerado y quarantinePile vacía.
         expansions: room.state.config.expansions,
+        maxPlayers,
+        deckMultiplier,
       },
     );
     room.allDisconnectedSince = null;

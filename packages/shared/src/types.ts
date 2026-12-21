@@ -157,6 +157,8 @@ export interface GameState {
     organsToWin: number;
     turnTimeoutSeconds: number;
     expansions: ExpansionId[];
+    /** 1 = mazo simple (2-6 jugadores), 2 = mazo doble (7-12 jugadores). SPEC §9.1. */
+    deckMultiplier: 1 | 2;
   };
   turnState: {
     currentPlayerId: string;
@@ -206,6 +208,8 @@ export interface ClientGameStateDTO {
   config: {
     turnTimeoutSeconds: number;
     expansions: ExpansionId[];
+    maxPlayers: number;
+    deckMultiplier: 1 | 2;
   };
   turnState: {
     currentPlayerId: string;
@@ -304,6 +308,8 @@ export interface RoomCreatePayload {
   nickname: string;
   turnTimeoutSeconds?: number;
   expansions?: ExpansionId[];
+  /** Entero entre 2 y 12 (default 6). SPEC §9.1. */
+  maxPlayers?: number;
 }
 export interface RoomJoinPayload {
   roomId: string;
@@ -339,6 +345,7 @@ export interface RoomUpdatedPayload {
   config: {
     turnTimeoutSeconds: number;
     expansions: ExpansionId[];
+    maxPlayers: number;
   };
   players: {
     playerId: string;

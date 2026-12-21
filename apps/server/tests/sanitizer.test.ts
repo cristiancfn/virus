@@ -49,11 +49,11 @@ describe('buildClientState', () => {
 
   it('expone config.turnTimeoutSeconds de la partida (y solo eso) en el DTO', () => {
     const state = makeGame();
-    expect(buildClientState(state, 'p1', NOW).config).toEqual({ turnTimeoutSeconds: 45, expansions: [] });
+    expect(buildClientState(state, 'p1', NOW).config).toEqual({ turnTimeoutSeconds: 45, expansions: [], maxPlayers: 6, deckMultiplier: 1, });
 
     state.config.turnTimeoutSeconds = 100;
     const dto = buildClientState(state, 'p2', NOW);
-    expect(dto.config).toEqual({ turnTimeoutSeconds: 100, expansions: [] });
+    expect(dto.config).toEqual({ turnTimeoutSeconds: 100, expansions: [], maxPlayers: 6, deckMultiplier: 1, });
     expect(dto.turnState.turnRemainingSeconds).toBe(100);
   });
 

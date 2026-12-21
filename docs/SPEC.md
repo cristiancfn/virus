@@ -1,7 +1,7 @@
 # Especificación Técnica del Sistema: Virus! Online (`SPEC.md`)
 
 ## 1. Resumen del Dominio y Reglas Generales
-- **Jugadores por sala:** Mínimo 2, máximo 6 jugadores.
+- **Jugadores por sala:** Mínimo 2, máximo parametrizable por el Host entre 2 y 12 jugadores (Default: `6`). En partidas que inicien con 7 a 12 jugadores, el mazo se duplica automáticamente (`deckMultiplier = 2`).
 - **Condición de victoria:** Gana de forma inmediata el primer jugador que logre tener en su cuerpo (`body`) **4 órganos sanos** de diferente color al mismo tiempo.
 - **Definición de Órgano Sano:** Un `OrganSlot` cuyo `status` sea `HEALTHY` (sin modificadores), `VACCINATED` (1 medicina) o `IMMUNIZED` (2 medicinas). Un órgano en estado `INFECTED` NO cuenta para la victoria.
 - **Regla de Unicidad de Color en el Cuerpo:** Ningún jugador puede tener en su `body` dos órganos del mismo `color` al mismo tiempo. El órgano `MULTICOLOR` actúa como un quinto color comodín independiente, por lo que un jugador puede llegar a tener hasta 5 órganos en mesa (Rojo, Verde, Azul, Amarillo y Multicolor), necesitando solo 4 de ellos sanos para ganar.
@@ -136,11 +136,12 @@ export interface GameState {
   status: RoomStatus;
   lastActivityTimestamp: number;
   config: {
-    minPlayers: number;         // Default: 2
-    maxPlayers: number;         // Default: 6
-    organsToWin: number;        // Default: 4
-    turnTimeoutSeconds: number; // Parametrizable por el Host: entre 15 y 120 (Default: 45)
-    expansions: ExpansionId[];  // Default: []
+	minPlayers: number;         // Default: 2
+	maxPlayers: number;         // Parametrizable por el Host: entre 2 y 12 (Default: 6)
+	organsToWin: number;        // Default: 4
+	turnTimeoutSeconds: number; // Parametrizable por el Host: entre 15 y 120 (Default: 45)
+	expansions: ExpansionId[];  // Default: []
+	deckMultiplier: 1 | 2;      // 1 para 2–6 jugadores, 2 automático para 7–12 jugadores
   };
   turnState: {
     currentPlayerId: string;
@@ -201,8 +202,10 @@ export interface ClientGameStateDTO {
   roomId: string;
   status: RoomStatus;
   config: {
-    turnTimeoutSeconds: number;
-    expansions: ExpansionId[];
+	maxPlayers: number;
+	turnTimeoutSeconds: number;
+	expansions: ExpansionId[];
+	deckMultiplier: 1 | 2;
   };
   turnState: {
     currentPlayerId: string;
@@ -302,7 +305,7 @@ Al jugarse cualquier carta de tratamiento, la carta de tratamiento en sí siempr
 
 ### 5.1. Catálogo de Eventos
 - **Cliente → Servidor:**
-  - `room:create`: `{ nickname: string, turnTimeoutSeconds?: number, expansions?: ExpansionId[] }` (Timeout entero entre 15 y 120, default: `45`; `expansions` default: `[]`)
+  - `room:create`: `{ nickname: string, turnTimeoutSeconds?: number, expansions?: ExpansionId[], maxPlayers?: number }` (Timeout entero entre 15 y 120, default: `45`; `expansions` default: `[]`; `maxPlayers` entero entre 2 y 12, default: `6`)
   - `room:join`: `{ roomId: string, nickname: string }`
   - `room:leave`: `{ roomId: string }`
   - `room:reconnect`: `{ roomId: string, playerId: string, sessionToken: string }`
@@ -313,7 +316,7 @@ Al jugarse cualquier carta de tratamiento, la carta de tratamiento en sí siempr
   - `game:rematch`: `{ roomId: string }`
 - **Servidor → Cliente:**
   - `room:joined_success`: `{ roomId: string, playerId: string, sessionToken: string }`
-  - `room:updated`: `{ roomId: string, status: RoomStatus, config: { turnTimeoutSeconds: number, expansions: ExpansionId[] }, players: { playerId: string, nickname: string, isHost: boolean, isConnected: boolean }[] }`
+  - `room:updated`: `{ roomId: string, status: RoomStatus, config: { maxPlayers: number, turnTimeoutSeconds: number, expansions: ExpansionId[] }, players: { playerId: string, nickname: string, isHost: boolean, isConnected: boolean }[] }`
   - `game:state_sync`: `ClientGameStateDTO`
   - `game:action_error`: `{ code: string, message: string }`
   - `game:over`: `{ winnerId: string, winnerNickname: string, finalState: ClientGameStateDTO }`
@@ -397,7 +400,7 @@ Cada vez que el servidor procesa `game:action`:
 - **Reclamación de Asiento por Nickname (Case-Insensitive) en `room:join`:** Cuando un usuario intenta unirse a una sala mediante `room:join` (tanto en estado `WAITING` como en `IN_PROGRESS`), el servidor busca primero si en `gameState.players` existe un jugador cuyo `nickname` coincida ignorando mayúsculas/minúsculas y espacios extremos (`p.nickname.trim().toLowerCase() === nickname.trim().toLowerCase()`):
   - Si existe y tiene `isConnected === true`: rechaza la unión con `game:action_error` (`NICKNAME_TAKEN`, *"Ya existe un jugador conectado con ese nombre en la sala"*).
   - Si existe y tiene `isConnected === false`: **Reclama el asiento existente** (sin duplicar al usuario ni rechazar con error de partida ya iniciada). El servidor actualiza su `socketId`, marca `isConnected = true`, le emite `room:joined_success` con el `playerId` y `sessionToken` de ese asiento, emite `room:updated` a la sala y, si la partida está en `IN_PROGRESS` o `FINISHED`, le emite su `game:state_sync` (reactivando el temporizador de turno si todos estaban desconectados).
-  - Si NO existe ningún jugador con ese `nickname`: procede como jugador nuevo (permitido únicamente si `status === 'WAITING'` y hay menos de 6 jugadores).
+  - Si NO existe ningún jugador con ese `nickname`: procede como jugador nuevo (permitido únicamente si `status === 'WAITING'` y hay menos de config.maxPlayers jugadores).
 - **Temporizador de Turno Parametrizable (`turnTimeoutSeconds`) y Salto Forzado por el Host (`game:force_skip`):**
   - Al iniciar cada turno se programa un timeout de `gameState.config.turnTimeoutSeconds` (entre 15 y 120 segundos, default 45s). Si expira sin jugada válida, el servidor ejecuta el **Auto-Pass**: descarta automáticamente `player.hand[0]` (o repone 3 cartas si tenía 0), roba 1 carta y avanza el turno registrando `actionType: 'AUTO_PASS'`.
   - Si el jugador del turno actual (`turnState.currentPlayerId`) tiene `isConnected === false`, el jugador con `isHost === true` puede emitir `game:force_skip` en cualquier momento para ejecutar el **Auto-Pass** de ese jugador desconectado de inmediato sin esperar a que expire el temporizador.
@@ -561,3 +564,27 @@ Cada vez que el servidor procesa `game:action`:
 6. **`COLOR_THIEF` (Ladrones de Colores — 4 cartas: 1 por color básico):**
    - **Objetivo:** `{ targetPlayerId, targetSlotId }` de un rival cuyo `organ.color === card.color`, siempre que el jugador activo no posea ya un órgano de ese color.
    - **Efecto:** Traslada el `OrganSlot` completo (incluyendo órganos `'IMMUNIZED'`) al cuerpo del jugador activo.
+   
+---
+
+## 9. Salas Grandes (7 a 12 Jugadores) y Mazo Doble Automático
+
+### 9.1. Límite Parametrizable y Activación del Mazo Doble
+- `room:create` acepta `maxPlayers?: number` (entero entre `2` y `12`, default `6`).
+- La validación de cupo en `room:join` compara contra `gameState.config.maxPlayers`.
+- Al iniciar una partida (`game:start`) o revancha (`game:rematch`), el servidor calcula `deckMultiplier` según la cantidad real de jugadores conectados que arrancan la partida:
+  - **2 a 6 jugadores:** `deckMultiplier = 1` (mazo simple: `68`, `80`, `101` o `113` cartas).
+  - **7 a 12 jugadores:** `deckMultiplier = 2` (mazo doble automático: `136`, `160`, `202` o `226` cartas).
+- Si en una revancha la cantidad de jugadores conectados baja a 6 o menos, `deckMultiplier` vuelve automáticamente a `1`.
+
+### 9.2. Generación de Mazo Doble (`createDeck`)
+- `createDeck(expansions?: ExpansionId[], deckMultiplier?: 1 | 2)` mantiene intactos los `id` de la primera copia.
+- Cuando `deckMultiplier === 2`, concatena una segunda copia exacta del mazo configurado agregando el **sufijo `-d2`** a cada `id` (`${card.id}-d2`), preservando todos los prefijos existentes (como `hw-` para Halloween) y garantizando unicidad global de identificadores.
+
+### 9.3. Interacciones con Cartas Únicas Duplicadas
+- **Órganos únicos (`MULTICOLOR`, `BIONIC`, `MUTANT`):** Aunque existan 2 copias en el mazo doble, la regla de unicidad de color en `body` se mantiene sin cambios (ningún jugador puede tener dos órganos del mismo color en su cuerpo).
+- **Dos cartas `TRICK_OR_TREAT` simultáneas (`HALLOWEEN` + 7–12 jugadores):** Dos jugadores distintos pueden portar simultáneamente un `trickOrTreatCard`. Si un portador cura, vacuna o inmuniza un órgano de otro jugador que **ya tiene** `trickOrTreatCard !== null`, la acción sobre el órgano se ejecuta normalmente pero `trickOrTreatCard` **no se transfiere** (evitando sobrescribir o perder ninguna carta; el portador conserva la suya hasta ayudar a un rival con `trickOrTreatCard === null`).
+
+### 9.4. Bifurcación de Interfaz en Cliente
+- Para partidas de **2 a 6 jugadores (`opponents.length <= 5`)**, el tablero mantiene el diseño y espaciado originales sin cambios.
+- Para partidas de **7 a 12 jugadores (`opponents.length >= 6`)**, la zona de rivales adopta un layout compacto (grilla densa en escritorio y desplazamiento horizontal en móvil) sin alterar el cuerpo ni la mano del jugador activo.

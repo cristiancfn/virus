@@ -268,7 +268,7 @@ describe('turnTimeoutSeconds parametrizable', () => {
     const host = await newClient();
     const updated = once(host, 'room:updated');
     host.emit('room:create', { nickname: 'Ana' });
-    expect((await updated).config).toEqual({ turnTimeoutSeconds: 45, expansions: [] });
+    expect((await updated).config).toEqual({ turnTimeoutSeconds: 45, expansions: [], maxPlayers: 6 });
   });
 
   it('room:create acepta un valor personalizado y lo propaga al DTO de la partida', async () => {
@@ -288,7 +288,7 @@ describe('turnTimeoutSeconds parametrizable', () => {
     const hostState = once(host, 'game:state_sync');
     host.emit('game:start', { roomId: info.roomId });
     const dto = await hostState;
-    expect(dto.config).toEqual({ turnTimeoutSeconds: 90, expansions: [] });
+    expect(dto.config).toEqual({ turnTimeoutSeconds: 90, expansions: [], maxPlayers: 6, deckMultiplier: 1, });
     expect(dto.turnState.turnRemainingSeconds).toBeLessThanOrEqual(90);
     expect(dto.turnState.turnRemainingSeconds).toBeGreaterThan(45);
   });

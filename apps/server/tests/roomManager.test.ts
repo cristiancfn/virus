@@ -308,7 +308,7 @@ describe('RoomManager - turnTimeoutSeconds parametrizable', () => {
     expect(ok(manager.createRoom('A', 's1')).room.state.config.turnTimeoutSeconds).toBe(45);
     const custom = ok(manager.createRoom('B', 's2', 90));
     expect(custom.room.state.config.turnTimeoutSeconds).toBe(90);
-    expect(manager.toRoomUpdated(custom.room).config).toEqual({ turnTimeoutSeconds: 90, expansions: [] });
+    expect(manager.toRoomUpdated(custom.room).config).toEqual({ turnTimeoutSeconds: 90, expansions: [], maxPlayers: 6, });
   });
 
   it('el valor configurado se conserva al iniciar la partida y en la revancha', () => {

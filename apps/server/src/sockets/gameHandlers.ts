@@ -291,6 +291,7 @@ export function createGameHandlers(
           socket.id,
           payload.turnTimeoutSeconds,
           payload.expansions,
+          payload.maxPlayers,
         );
         if (!result.ok) return emitError(socket, result.error.code, result.error.message);
 

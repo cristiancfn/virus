@@ -11,7 +11,16 @@ describe('roomCreatePayloadSchema', () => {
       nickname: 'Ana',
       turnTimeoutSeconds: 45,
       expansions: [],
+      maxPlayers: 6,
     });
+  });
+
+  it.each([2, 6, 12])('acepta maxPlayers=%s', (n) => {
+    expect(roomCreatePayloadSchema.parse({ nickname: 'Ana', maxPlayers: n }).maxPlayers).toBe(n);
+  });
+
+  it.each([1, 13, 6.5, '8'])('rechaza maxPlayers inválido (%s)', (n) => {
+    expect(roomCreatePayloadSchema.safeParse({ nickname: 'Ana', maxPlayers: n }).success).toBe(false);
   });
 
   it.each([15, 45, 120])('acepta enteros dentro del rango (%i)', (n) => {

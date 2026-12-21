@@ -23,12 +23,12 @@ export type Decks = GameState['decks'];
  * Genera el mazo ordenado con ids únicos: 68 cartas base (SPEC §2) o 101 si 'expansions'
  * incluye 'VIRUS_2' (SPEC §7.3). Las cartas base llevan variant: 'NORMAL'.
  */
-export function createDeck(expansions: ExpansionId[] = []): Card[] {
-  return createSharedDeck(expansions);
+export function createDeck(expansions: ExpansionId[] = [], deckMultiplier: 1 | 2 = 1): Card[] {
+  return createSharedDeck(expansions, deckMultiplier);
 }
 
-export function generateDeck(expansions: ExpansionId[] = []): Card[] {
-  return createDeck(expansions);
+export function generateDeck(expansions: ExpansionId[] = [], deckMultiplier: 1 | 2 = 1): Card[] {
+  return createDeck(expansions, deckMultiplier);
 }
 
 /** Fisher-Yates. No muta el arreglo original. */
@@ -44,8 +44,12 @@ export function shuffle<T>(items: readonly T[], rng: Rng = Math.random): T[] {
   return result;
 }
 
-export function createShuffledDeck(rng: Rng = Math.random, expansions: ExpansionId[] = []): Card[] {
-  return shuffle(generateDeck(expansions), rng);
+export function createShuffledDeck(
+  rng: Rng = Math.random,
+  expansions: ExpansionId[] = [],
+  deckMultiplier: 1 | 2 = 1,
+): Card[] {
+  return shuffle(generateDeck(expansions, deckMultiplier), rng);
 }
 
 /**
