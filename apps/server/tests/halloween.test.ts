@@ -1363,3 +1363,292 @@ describe('HALLOWEEN + HAZMAT_SUIT', () => {
     expect(bodyIds(next, 'A')).toEqual(['slot-mu']);
   });
 });
+
+
+// ---------------------------------------------------------------------------
+// 9. TRICK_OR_TREAT + HAZMAT_SUIT: MEDICINE / QUARANTINE que transfieren la carta (SPEC §8.5.1)
+// ---------------------------------------------------------------------------
+
+describe('TRICK_OR_TREAT + HAZMAT_SUIT sobre MEDICINE / QUARANTINE', () => {
+  const tot = () => treat('TRICK_OR_TREAT', 'tot');
+  const experimentalMed = (id: string) => mk('MEDICINE', 'MULTICOLOR', 'EXPERIMENTAL', null, id);
+
+  for (const kind of ['normal', 'experimental'] as const) {
+    const medicine = () => (kind === 'normal' ? med('RED', 'md') : experimentalMed('md'));
+
+    it(`MEDICINE ${kind}: B bloquea, queda sin curación ni trickOrTreatCard y A entra en MUST_REDIRECT`, () => {
+      const md = medicine();
+      const s = mkState([
+        { id: 'A', hand: [md, ...filler(2)], body: [healthy('a-red', 'RED')], trickOrTreatCard: tot() },
+        { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [healthy('b-red', 'RED')] },
+      ]);
+      const pending = ok(play(s, 'A', md, onSlot('B', 'b-red')));
+      expect(pending.pendingReaction?.defenderIds).toEqual(['B']);
+      expect(handIds(pending, 'A')).not.toContain('md'); // sale temporalmente de la mano
+
+      const mid = ok(react(pending, 'B', true));
+      expect(mid.turnSubPhase).toBe('MUST_REDIRECT');
+      expect(mid.pendingRedirect?.excludedPlayerIds).toEqual(['B']);
+      expect(slotOf(mid, 'B', 'b-red')?.status).toBe('HEALTHY');
+      expect(slotOf(mid, 'B', 'b-red')?.modifiers).toHaveLength(0);
+      expect(player(mid, 'B').trickOrTreatCard).toBeNull();
+      expect(player(mid, 'A').trickOrTreatCard?.id).toBe('tot');
+      expect(discardIds(mid)).toEqual(['hz-b']);
+      expect(player(mid, 'B').hand).toHaveLength(2); // el defensor no roba
+      expect(errorCode(play(mid, 'A', md, onSlot('B', 'b-red')))).toBe('EXCLUDED_TARGET');
+    });
+
+    it(`MEDICINE ${kind}: redirigida a un órgano propio se aplica sin reacción y A conserva trickOrTreatCard`, () => {
+      const md = medicine();
+      const s = mkState([
+        { id: 'A', hand: [md, ...filler(2)], body: [healthy('a-red', 'RED')], trickOrTreatCard: tot() },
+        { id: 'B', hand: [hazmat('hz-b'), hazmat('hz-b2'), ...filler(1)], body: [healthy('b-red', 'RED')] },
+      ]);
+      const mid = ok(react(ok(play(s, 'A', md, onSlot('B', 'b-red'))), 'B', true));
+      const next = ok(play(mid, 'A', md, onSlot('A', 'a-red')));
+      expect(next.pendingReaction).toBeUndefined(); // sin autoprotección
+      expect(next.pendingRedirect).toBeUndefined();
+      expect(next.turnSubPhase).toBeUndefined();
+      expect(slotOf(next, 'A', 'a-red')?.status).toBe(kind === 'normal' ? 'VACCINATED' : 'IMMUNIZED');
+      expect(slotOf(next, 'B', 'b-red')?.status).toBe('HEALTHY');
+      expect(player(next, 'A').trickOrTreatCard?.id).toBe('tot');
+      expect(player(next, 'B').trickOrTreatCard).toBeNull();
+      expect(next.turnState.currentPlayerId).toBe('B');
+    });
+  }
+
+  it('MEDICINE redirigida a un tercer rival C con traje encadena la defensa (excluded [B, C]) y A redirige a su órgano', () => {
+    const md = med('RED', 'md');
+    const s = mkState([
+      { id: 'A', hand: [md, ...filler(2)], body: [healthy('a-red', 'RED')], trickOrTreatCard: tot() },
+      { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [healthy('b-red', 'RED')] },
+      { id: 'C', hand: [hazmat('hz-c'), ...filler(2)], body: [healthy('c-red', 'RED')] },
+    ]);
+    const mid1 = ok(react(ok(play(s, 'A', md, onSlot('B', 'b-red'))), 'B', true));
+    expect(mid1.pendingRedirect?.excludedPlayerIds).toEqual(['B']);
+
+    const pendingC = ok(play(mid1, 'A', md, onSlot('C', 'c-red')));
+    expect(pendingC.pendingReaction?.defenderIds).toEqual(['C']);
+    expect(pendingC.pendingReaction?.excludedPlayerIds).toEqual(['B']);
+
+    const mid2 = ok(react(pendingC, 'C', true));
+    expect(mid2.turnSubPhase).toBe('MUST_REDIRECT');
+    expect(mid2.pendingRedirect?.excludedPlayerIds).toEqual(['B', 'C']);
+    expect(errorCode(play(mid2, 'A', md, onSlot('C', 'c-red')))).toBe('EXCLUDED_TARGET');
+    expect(player(mid2, 'C').trickOrTreatCard).toBeNull();
+
+    const next = ok(play(mid2, 'A', md, onSlot('A', 'a-red')));
+    expect(next.pendingReaction).toBeUndefined();
+    expect(slotOf(next, 'A', 'a-red')?.status).toBe('VACCINATED');
+    expect(player(next, 'A').trickOrTreatCard?.id).toBe('tot');
+    expect(discardIds(next)).toEqual(['hz-b', 'hz-c']);
+  });
+
+  it('MEDICINE: si tras B y C no queda ningún objetivo válido, se descarta sin efecto y A conserva trickOrTreatCard', () => {
+    const md = med('RED', 'md');
+    const s = mkState([
+      { id: 'A', hand: [md, ...filler(2)], trickOrTreatCard: tot() }, // sin órganos propios
+      { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [healthy('b-red', 'RED')] },
+      { id: 'C', hand: [hazmat('hz-c'), ...filler(2)], body: [healthy('c-red', 'RED')] },
+    ]);
+    const mid = ok(react(ok(play(s, 'A', md, onSlot('B', 'b-red'))), 'B', true));
+    expect(mid.turnSubPhase).toBe('MUST_REDIRECT'); // C sigue siendo un objetivo válido
+
+    const next = ok(react(ok(play(mid, 'A', md, onSlot('C', 'c-red'))), 'C', true));
+    expect(next.turnSubPhase).toBeUndefined();
+    expect(next.pendingRedirect).toBeUndefined();
+    expect(next.pendingReaction).toBeUndefined();
+    expect(discardIds(next)).toEqual(['hz-b', 'hz-c', 'md']);
+    expect(slotOf(next, 'B', 'b-red')?.status).toBe('HEALTHY');
+    expect(slotOf(next, 'C', 'c-red')?.status).toBe('HEALTHY');
+    expect(player(next, 'A').trickOrTreatCard?.id).toBe('tot');
+    expect(player(next, 'B').trickOrTreatCard).toBeNull();
+    expect(player(next, 'C').trickOrTreatCard).toBeNull();
+    expect(next.turnState.currentPlayerId).toBe('B');
+  });
+
+  it('MEDICINE: si B rechaza el traje (useHazmat: false) la transferencia se ejecuta normalmente', () => {
+    const md = med('RED', 'md');
+    const s = mkState([
+      { id: 'A', hand: [md, ...filler(2)], trickOrTreatCard: tot() },
+      { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [healthy('b-red', 'RED')] },
+    ]);
+    const next = ok(react(ok(play(s, 'A', md, onSlot('B', 'b-red'))), 'B', false));
+    expect(slotOf(next, 'B', 'b-red')?.status).toBe('VACCINATED');
+    expect(player(next, 'B').trickOrTreatCard?.id).toBe('tot');
+    expect(player(next, 'A').trickOrTreatCard).toBeNull();
+    expect(handIds(next, 'B')).toContain('hz-b');
+  });
+
+  it('MEDICINE sobre un rival que ya tiene trickOrTreatCard no abre reacción ni transfiere', () => {
+    const md = med('RED', 'md');
+    const s = mkState([
+      { id: 'A', hand: [md, ...filler(2)], trickOrTreatCard: tot() },
+      {
+        id: 'B',
+        hand: [hazmat('hz-b'), ...filler(2)],
+        body: [healthy('b-red', 'RED')],
+        trickOrTreatCard: treat('TRICK_OR_TREAT', 'tot-b'),
+      },
+    ]);
+    const next = ok(play(s, 'A', md, onSlot('B', 'b-red')));
+    expect(next.pendingReaction).toBeUndefined();
+    expect(slotOf(next, 'B', 'b-red')?.status).toBe('VACCINATED');
+    expect(player(next, 'A').trickOrTreatCard?.id).toBe('tot');
+    expect(player(next, 'B').trickOrTreatCard?.id).toBe('tot-b');
+  });
+
+  it('MEDICINE sobre un rival sin traje no abre reacción y transfiere la carta', () => {
+    const md = med('RED', 'md');
+    const s = mkState([
+      { id: 'A', hand: [md, ...filler(2)], trickOrTreatCard: tot() },
+      { id: 'B', hand: filler(3), body: [healthy('b-red', 'RED')] },
+    ]);
+    const next = ok(play(s, 'A', md, onSlot('B', 'b-red')));
+    expect(next.pendingReaction).toBeUndefined();
+    expect(player(next, 'B').trickOrTreatCard?.id).toBe('tot');
+  });
+
+  describe('QUARANTINE', () => {
+    const infected = (slotId: string, color: CardColor, vid: string) =>
+      slot(slotId, color, [virus(color, vid)]);
+
+    it('B bloquea: su órgano sigue infectado, sin trickOrTreatCard, y A entra en MUST_REDIRECT', () => {
+      const q = treat('QUARANTINE', 'q');
+      const s = mkState([
+        { id: 'A', hand: [q, ...filler(2)], body: [infected('a-red', 'RED', 'va')], trickOrTreatCard: tot() },
+        { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [infected('b-red', 'RED', 'vb')] },
+      ]);
+      const pending = ok(play(s, 'A', q, onSlot('B', 'b-red')));
+      expect(pending.pendingReaction?.defenderIds).toEqual(['B']);
+
+      const mid = ok(react(pending, 'B', true));
+      expect(mid.turnSubPhase).toBe('MUST_REDIRECT');
+      expect(mid.pendingRedirect?.excludedPlayerIds).toEqual(['B']);
+      expect(slotOf(mid, 'B', 'b-red')?.status).toBe('INFECTED');
+      expect(mid.decks.quarantinePile).toHaveLength(0);
+      expect(player(mid, 'B').trickOrTreatCard).toBeNull();
+      expect(player(mid, 'A').trickOrTreatCard?.id).toBe('tot');
+      expect(errorCode(play(mid, 'A', q, onSlot('B', 'b-red')))).toBe('EXCLUDED_TARGET');
+    });
+
+    it('redirigida a un órgano propio infectado no abre reacción y A conserva trickOrTreatCard', () => {
+      const q = treat('QUARANTINE', 'q');
+      const s = mkState([
+        { id: 'A', hand: [q, ...filler(2)], body: [infected('a-red', 'RED', 'va')], trickOrTreatCard: tot() },
+        { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [infected('b-red', 'RED', 'vb')] },
+      ]);
+      const mid = ok(react(ok(play(s, 'A', q, onSlot('B', 'b-red'))), 'B', true));
+      const next = ok(play(mid, 'A', q, onSlot('A', 'a-red')));
+      expect(next.pendingReaction).toBeUndefined();
+      expect(slotOf(next, 'A', 'a-red')?.status).toBe('HEALTHY');
+      expect(next.decks.quarantinePile.map((c) => c.id)).toEqual(['va']);
+      expect(slotOf(next, 'B', 'b-red')?.status).toBe('INFECTED');
+      expect(player(next, 'A').trickOrTreatCard?.id).toBe('tot');
+      expect(player(next, 'B').trickOrTreatCard).toBeNull();
+    });
+
+    it('redirigida a C con traje encadena la defensa (excluded [B, C]) y luego va a un órgano propio', () => {
+      const q = treat('QUARANTINE', 'q');
+      const s = mkState([
+        { id: 'A', hand: [q, ...filler(2)], body: [infected('a-red', 'RED', 'va')], trickOrTreatCard: tot() },
+        { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [infected('b-red', 'RED', 'vb')] },
+        { id: 'C', hand: [hazmat('hz-c'), ...filler(2)], body: [infected('c-red', 'RED', 'vc')] },
+      ]);
+      const mid1 = ok(react(ok(play(s, 'A', q, onSlot('B', 'b-red'))), 'B', true));
+      const pendingC = ok(play(mid1, 'A', q, onSlot('C', 'c-red')));
+      expect(pendingC.pendingReaction?.defenderIds).toEqual(['C']);
+      const mid2 = ok(react(pendingC, 'C', true));
+      expect(mid2.pendingRedirect?.excludedPlayerIds).toEqual(['B', 'C']);
+
+      const next = ok(play(mid2, 'A', q, onSlot('A', 'a-red')));
+      expect(next.pendingReaction).toBeUndefined();
+      expect(slotOf(next, 'A', 'a-red')?.status).toBe('HEALTHY');
+      expect(slotOf(next, 'B', 'b-red')?.status).toBe('INFECTED');
+      expect(slotOf(next, 'C', 'c-red')?.status).toBe('INFECTED');
+      expect(player(next, 'A').trickOrTreatCard?.id).toBe('tot');
+    });
+
+    it('sin otro objetivo válido (B y C bloquean, A sin órganos infectados) se descarta y A conserva trickOrTreatCard', () => {
+      const q = treat('QUARANTINE', 'q');
+      const s = mkState([
+        { id: 'A', hand: [q, ...filler(2)], body: [healthy('a-red', 'RED')], trickOrTreatCard: tot() },
+        { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [infected('b-red', 'RED', 'vb')] },
+        { id: 'C', hand: [hazmat('hz-c'), ...filler(2)], body: [infected('c-red', 'RED', 'vc')] },
+      ]);
+      const mid = ok(react(ok(play(s, 'A', q, onSlot('B', 'b-red'))), 'B', true));
+      expect(mid.turnSubPhase).toBe('MUST_REDIRECT');
+      const next = ok(react(ok(play(mid, 'A', q, onSlot('C', 'c-red'))), 'C', true));
+      expect(next.turnSubPhase).toBeUndefined();
+      expect(next.pendingRedirect).toBeUndefined();
+      expect(discardIds(next)).toEqual(['hz-b', 'hz-c', 'q']);
+      expect(next.decks.quarantinePile).toHaveLength(0);
+      expect(slotOf(next, 'B', 'b-red')?.status).toBe('INFECTED');
+      expect(slotOf(next, 'C', 'c-red')?.status).toBe('INFECTED');
+      expect(player(next, 'A').trickOrTreatCard?.id).toBe('tot');
+      expect(next.turnState.currentPlayerId).toBe('B');
+    });
+
+    it('si A NO porta trickOrTreatCard, QUARANTINE sobre B no abre reacción aunque B tenga traje', () => {
+      const q = treat('QUARANTINE', 'q');
+      const s = mkState([
+        { id: 'A', hand: [q, ...filler(2)] },
+        { id: 'B', hand: [hazmat('hz-b'), ...filler(2)], body: [infected('b-red', 'RED', 'vb')] },
+      ]);
+      const next = ok(play(s, 'A', q, onSlot('B', 'b-red')));
+      expect(next.pendingReaction).toBeUndefined();
+      expect(slotOf(next, 'B', 'b-red')?.status).toBe('HEALTHY');
+      expect(next.decks.quarantinePile.map((c) => c.id)).toEqual(['vb']);
+      expect(player(next, 'B').trickOrTreatCard).toBeNull();
+      expect(handIds(next, 'B')).toContain('hz-b');
+    });
+
+    it('QUARANTINE sobre un órgano propio no abre reacción aunque A porte trickOrTreatCard', () => {
+      const q = treat('QUARANTINE', 'q');
+      const s = mkState([
+        { id: 'A', hand: [q, ...filler(2)], body: [infected('a-red', 'RED', 'va')], trickOrTreatCard: tot() },
+        { id: 'B', hand: [hazmat('hz-b'), ...filler(2)] },
+      ]);
+      const next = ok(play(s, 'A', q, onSlot('A', 'a-red')));
+      expect(next.pendingReaction).toBeUndefined();
+      expect(player(next, 'A').trickOrTreatCard?.id).toBe('tot');
+    });
+  });
+
+  describe('FAILED_EXPERIMENT sobre un rival (sigue disparando la reacción)', () => {
+    for (const mode of ['VIRUS', 'MEDICINE'] as const) {
+      it(`modo ${mode} abre reacción con o sin trickOrTreatCard en el atacante`, () => {
+        const fe = treat('FAILED_EXPERIMENT', 'fe');
+        for (const trick of [null, tot()]) {
+          const s = mkState([
+            { id: 'A', hand: [fe, ...filler(2)], trickOrTreatCard: trick },
+            {
+              id: 'B',
+              hand: [hazmat('hz-b'), ...filler(2)],
+              body: [slot('b-red', 'RED', [virus('RED', 'vb')])],
+            },
+          ]);
+          const pending = ok(play(s, 'A', fe, experiment('B', 'b-red', mode)));
+          expect(pending.pendingReaction?.defenderIds).toEqual(['B']);
+        }
+      });
+    }
+
+    it('modo MEDICINE bloqueado por B lo deja infectado, sin trickOrTreatCard, y A conserva la suya', () => {
+      const fe = treat('FAILED_EXPERIMENT', 'fe');
+      const s = mkState([
+        { id: 'A', hand: [fe, ...filler(2)], trickOrTreatCard: tot() },
+        {
+          id: 'B',
+          hand: [hazmat('hz-b'), ...filler(2)],
+          body: [slot('b-red', 'RED', [virus('RED', 'vb')])],
+        },
+      ]);
+      const next = ok(react(ok(play(s, 'A', fe, experiment('B', 'b-red', 'MEDICINE'))), 'B', true));
+      expect(slotOf(next, 'B', 'b-red')?.status).toBe('INFECTED');
+      expect(player(next, 'B').trickOrTreatCard).toBeNull();
+      expect(player(next, 'A').trickOrTreatCard?.id).toBe('tot');
+      expect(discardIds(next)).toEqual(['hz-b', 'fe']);
+    });
+  });
+});

@@ -526,6 +526,38 @@ describe('HAZMAT_SUIT contra ataque dirigido (sockets)', () => {
     expect(ids(doneDto.me.hand)).toContain('hz-a');
   });
 
+  it('MEDICINE de un portador de TRICK_OR_TREAT sobre B: el traje bloquea, A redirige a su órgano y conserva la carta', async () => {
+    const g = await setupGame(2);
+    const [a, b] = g.seats as [Seat, Seat];
+    const md: Card = { ...mk('MEDICINE', 'RED', null, 'md'), variant: 'NORMAL' };
+    arrange(g, a, { hand: [md, ...filler(2)], body: [slot('a-red', 'RED')] });
+    arrange(g, b, { hand: [hazmat('hz-b'), ...filler(2)], body: [slot('b-red', 'RED')] });
+    g.state().players.find((p) => p.playerId === a.info.playerId)!.trickOrTreatCard = treat(
+      'TRICK_OR_TREAT',
+      'tot',
+    );
+
+    const pending = syncOf(b, (d) => d.pendingReaction?.canReact === true);
+    playCard(g, a, md, hit(b, 'b-red'));
+    await pending;
+
+    const redirect = syncOf(a, (d) => d.turnSubPhase === 'MUST_REDIRECT');
+    react(g, b, true);
+    const redirectDto = await redirect;
+    expect(redirectDto.pendingRedirect?.excludedPlayerIds).toEqual([b.info.playerId]);
+    expect(redirectDto.me.trickOrTreatCard?.id).toBe('tot');
+
+    const aDone = syncOf(a, (d) => d.turnState.currentPlayerId === b.info.playerId);
+    playCard(g, a, md, hit(a, 'a-red'));
+    const doneDto = await aDone;
+    expect(doneDto.pendingReaction).toBeUndefined();
+    expect(doneDto.me.body[0]?.status).toBe('VACCINATED');
+    expect(doneDto.me.trickOrTreatCard?.id).toBe('tot');
+    const bState = g.state().players.find((p) => p.playerId === b.info.playerId)!;
+    expect(bState.body[0]?.status).toBe('HEALTHY');
+    expect(bState.trickOrTreatCard).toBeNull();
+  });
+
   it('un defensor que se desconecta equivale a useHazmat: false', async () => {
     const g = await setupGame(3);
     const [a, b, c] = g.seats as [Seat, Seat, Seat];

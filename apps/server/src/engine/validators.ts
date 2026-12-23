@@ -307,7 +307,8 @@ export function involvedPlayerIds(card: Card, target: PlayCardTarget): string[] 
   if (isTransplantTarget(target)) return [target.firstPlayerId, target.secondPlayerId];
   if (isAlienTransplantTarget(target)) return [target.sourcePlayerId, target.targetPlayerId];
   if (isDirectionTarget(target)) return [];
-  if (card.type === 'MEDICINE' || card.type === 'ORGAN') return [];
+  if (card.type === 'ORGAN') return [];
+  // MEDICINE sobre un órgano ajeno (solo con `trickOrTreatCard`) involucra a su dueño (SPEC §7.5.4).
   return [target.targetPlayerId];
 }
 

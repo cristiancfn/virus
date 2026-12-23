@@ -28,6 +28,17 @@ export function isTargetedAttack(card: Card): boolean {
   return card.type === 'TREATMENT' && TARGETED_TREATMENTS.has(card.treatmentType ?? '');
 }
 
+/**
+ * `MEDICINE` (normal o experimental) y `QUARANTINE`: no son ataques por sí mismas, pero si el
+ * atacante porta `trickOrTreatCard` y las juega sobre un rival libre, transfieren la carta y ese
+ * rival puede bloquearlas con HAZMAT_SUIT (SPEC §8.5.1).
+ */
+export function isTrickOrTreatTransferCard(card: Card): boolean {
+  return (
+    card.type === 'MEDICINE' || (card.type === 'TREATMENT' && card.treatmentType === 'QUARANTINE')
+  );
+}
+
 export function isLatexGlove(card: Card): boolean {
   return card.type === 'TREATMENT' && card.treatmentType === 'LATEX_GLOVE';
 }
@@ -51,6 +62,14 @@ export function affectedRivalIds(
 ): string[] {
   if (isGlobalEffect(card)) {
     return state.players.filter((p) => p.playerId !== attackerId).map((p) => p.playerId);
+  }
+  if (isTrickOrTreatTransferCard(card)) {
+    // SPEC §7.5.4 / §8.5.1: MEDICINE / QUARANTINE solo abren reacción si transfieren TRICK_OR_TREAT.
+    const attacker = state.players.find((p) => p.playerId === attackerId);
+    if (!attacker?.trickOrTreatCard || target === null || !('targetPlayerId' in target)) return [];
+    const rival = state.players.find((p) => p.playerId === target.targetPlayerId);
+    if (!rival || rival.playerId === attackerId || rival.trickOrTreatCard !== null) return [];
+    return [rival.playerId];
   }
   if (!isTargetedAttack(card)) return [];
   const involved = new Set(involvedPlayerIds(card, target));
